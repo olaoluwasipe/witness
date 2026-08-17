@@ -1,0 +1,14 @@
+node_modules
+.pnpm-store
+.next
+dist
+*.tsbuildinfo
+.env
+.env.local
+artifacts
+playwright-report
+test-results
+/apps/worker/.run-tmp
+/packages/db/generated
+.DS_Store
+*.log

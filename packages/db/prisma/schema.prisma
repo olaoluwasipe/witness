@@ -1,0 +1,114 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Workspace {
+  id        String   @id @default(uuid())
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  targets   Target[]
+  suites    Suite[]
+  cases     Case[]
+}
+
+model Target {
+  id                 String    @id @default(uuid())
+  workspaceId        String
+  workspace          Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name               String
+  baseUrl            String
+  loginRecipe        Json      @default("{}")
+  viewport           Json      @default("{\"width\":1440,\"height\":900}")
+  timezone           String    @default("Africa/Lagos")
+  selectorPreference Json      @default("[\"data-testid\",\"data-test\",\"data-help\",\"aria\",\"text\"]")
+  waitStrategy       String    @default("load")
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  cases              Case[]
+  runs               Run[]
+}
+
+model Suite {
+  id          String    @id @default(uuid())
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  cases       Case[]
+}
+
+model Case {
+  id                String    @id @default(uuid())
+  workspaceId       String
+  workspace         Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  targetId          String?
+  target            Target?   @relation(fields: [targetId], references: [id], onDelete: SetNull)
+  suiteId           String?
+  suite             Suite?    @relation(fields: [suiteId], references: [id], onDelete: SetNull)
+  title             String
+  sourceEnglish     String
+  prompt            Json      @default("{}")
+  spec              Json
+  specPromptVersion String?   @default("what-when-where.v1")
+  status            String    @default("draft")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  runs              Run[]
+
+  @@index([targetId])
+}
+
+model Run {
+  id               String     @id @default(uuid())
+  caseId           String?
+  case             Case?      @relation(fields: [caseId], references: [id], onDelete: SetNull)
+  targetId         String?
+  target           Target?    @relation(fields: [targetId], references: [id], onDelete: SetNull)
+  status           String     @default("queued")
+  failingStepIndex Int?
+  problemNote      String?
+  consoleErrors    Json?
+  networkFailures  Json?
+  specSnapshot     Json?
+  trace            Json?
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+  steps            Step[]
+  artifacts        Artifact[]
+}
+
+model Step {
+  id                   String  @id @default(uuid())
+  runId                String
+  run                  Run     @relation(fields: [runId], references: [id], onDelete: Cascade)
+  index                Int
+  intent               String?
+  actionType           String
+  selector             String?
+  url                  String?
+  ok                   Boolean
+  error                String?
+  screenshotArtifactId String?
+
+  @@index([runId])
+}
+
+model Artifact {
+  id          String @id @default(uuid())
+  runId       String
+  run         Run    @relation(fields: [runId], references: [id], onDelete: Cascade)
+  kind        String
+  s3Key       String
+  contentType String
+
+  @@index([runId])
+}

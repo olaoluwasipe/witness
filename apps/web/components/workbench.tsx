@@ -1,0 +1,864 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { CasePrompt } from "@witnessai/schema";
+import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
+import { rememberProduct } from "@/lib/recents";
+
+type RunSummary = { id: string; status: string; createdAt: string };
+
+type ProductCase = {
+  id: string;
+  title: string;
+  status: string;
+  prompt: CasePrompt;
+  sourceEnglish: string;
+  runs: RunSummary[];
+};
+
+type Product = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  cases: ProductCase[];
+};
+
+type Step = {
+  id: string;
+  index: number;
+  intent: string | null;
+  actionType: string;
+  selector: string | null;
+  url: string | null;
+  ok: boolean;
+  error: string | null;
+  screenshotArtifactId: string | null;
+};
+
+type Artifact = {
+  id: string;
+  kind: string;
+  url: string;
+};
+
+type Run = {
+  id: string;
+  status: string;
+  problemNote: string | null;
+  steps: Step[];
+  artifacts: Artifact[];
+};
+
+type Selection =
+  | { kind: "case"; caseId: string }
+  | { kind: "run"; caseId: string; runId: string }
+  | { kind: "step"; caseId: string; runId: string; stepId: string }
+  | { kind: "new-case" };
+
+type EditorTab = "case" | "browser" | "video";
+
+function pathFromUrl(url: string | null) {
+  if (!url) {
+    return "—";
+  }
+  try {
+    const parsed = new URL(url);
+    return `${parsed.pathname}${parsed.search}` || url;
+  } catch {
+    return url;
+  }
+}
+
+function shortId(id: string) {
+  return id.slice(0, 8);
+}
+
+function statusTone(status: string) {
+  if (status === "passed" || status === "ok" || status === "ready") {
+    return "text-emerald-400";
+  }
+  if (status === "failed" || status === "error" || status === "fail") {
+    return "text-red-400";
+  }
+  if (status === "running" || status === "queued") {
+    return "text-amber-300";
+  }
+  return "text-zinc-500";
+}
+
+function stepLabel(step: Step) {
+  if (step.actionType === "goto") {
+    return pathFromUrl(step.url);
+  }
+  return step.selector ?? step.intent ?? step.actionType;
+}
+
+function screenshotFor(run: Run | null, step: Step | null) {
+  if (!run) {
+    return undefined;
+  }
+  if (step?.screenshotArtifactId) {
+    return run.artifacts.find((artifact) => artifact.id === step.screenshotArtifactId);
+  }
+  const shots = run.artifacts.filter((artifact) => artifact.kind === "screenshot");
+  return shots.at(-1);
+}
+
+function isCsvFile(file: File, text: string) {
+  const name = file.name.toLowerCase();
+  if (name.endsWith(".csv") || file.type.includes("csv")) {
+    return true;
+  }
+  const start = text.trimStart();
+  return !start.startsWith("{") && !start.startsWith("[") && /^title,/i.test(start);
+}
+
+function copyPrompt(prompt: CasePrompt): CasePrompt {
+  return ensureStepIds(JSON.parse(JSON.stringify(prompt)) as CasePrompt);
+}
+
+async function postCases(productId: string, body: unknown) {
+  const response = await fetch(`/api/targets/${productId}/cases`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await response.json()) as {
+    id?: string;
+    ids?: string[];
+    error?: string;
+  };
+  if (!response.ok) {
+    throw new Error(data.error ?? "Could not save cases");
+  }
+  if (data.ids?.length) {
+    return data.ids;
+  }
+  return data.id ? [data.id] : [];
+}
+
+async function patchCase(caseId: string, prompt: CasePrompt) {
+  const response = await fetch(`/api/cases/${caseId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(prompt),
+  });
+  const data = (await response.json()) as { id?: string; error?: string };
+  if (!response.ok) {
+    throw new Error(data.error ?? "Could not update case");
+  }
+  if (!data.id) {
+    throw new Error("Case was not updated");
+  }
+  return data.id;
+}
+
+export function Workbench({ productId }: { productId: string }) {
+  const [product, setProduct] = useState<Product | null>(null);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [run, setRun] = useState<Run | null>(null);
+  const [tab, setTab] = useState<EditorTab>("case");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState<CasePrompt>(emptyPrompt("/"));
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const loadProduct = useCallback(async () => {
+    const response = await fetch(`/api/targets/${productId}`);
+    if (response.status === 404) {
+      throw new Error("Product not found");
+    }
+    if (!response.ok) {
+      throw new Error("Could not load product");
+    }
+    const data = (await response.json()) as Product;
+    setProduct(data);
+    return data;
+  }, [productId]);
+
+  useEffect(() => {
+    rememberProduct(productId);
+    void loadProduct()
+      .then((loaded) => {
+        setSelection((current) => {
+          if (current) {
+            return current;
+          }
+          const first = loaded.cases[0];
+          return first ? { kind: "case", caseId: first.id } : null;
+        });
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Load failed");
+      });
+  }, [loadProduct, productId]);
+
+  const selectedCase = useMemo(() => {
+    if (!product || !selection || !("caseId" in selection)) {
+      return null;
+    }
+    return product.cases.find((item) => item.id === selection.caseId) ?? null;
+  }, [product, selection]);
+
+  useEffect(() => {
+    if (selection?.kind === "new-case") {
+      return;
+    }
+    if (selectedCase) {
+      setDraft(copyPrompt(selectedCase.prompt));
+    }
+  }, [selectedCase?.id, selection?.kind]);
+
+  const poll = useCallback(async (id: string) => {
+    const response = await fetch(`/api/runs/${id}`);
+    if (!response.ok) {
+      throw new Error("Could not load run");
+    }
+    const data = (await response.json()) as Run;
+    setRun(data);
+    return data;
+  }, []);
+
+  useEffect(() => {
+    if (!selection || (selection.kind !== "run" && selection.kind !== "step")) {
+      return;
+    }
+    void poll(selection.runId).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "Could not load run");
+    });
+  }, [selection, poll]);
+
+  useEffect(() => {
+    if (!run || ["passed", "failed", "error"].includes(run.status)) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void poll(run.id).catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : "Poll failed");
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [run, poll]);
+
+  const running = Boolean(run && ["queued", "running"].includes(run.status));
+  const video = run?.artifacts.find((artifact) => artifact.kind === "video");
+  const selectedStep =
+    selection?.kind === "step"
+      ? (run?.steps.find((step) => step.id === selection.stepId) ?? null)
+      : null;
+  const screenshot = screenshotFor(run, selectedStep);
+
+  async function saveCase() {
+    setBusy(true);
+    setError(null);
+    try {
+      const existingId =
+        selection && "caseId" in selection && selection.kind !== "new-case"
+          ? selection.caseId
+          : null;
+      const id = existingId
+        ? await patchCase(existingId, draft)
+        : (await postCases(productId, draft))[0];
+      await loadProduct();
+      if (id) {
+        setSelection({ kind: "case", caseId: id });
+        setTab("case");
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not save case");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadCase(file: File) {
+    setBusy(true);
+    setError(null);
+    try {
+      const text = await file.text();
+      const payload = isCsvFile(file, text) ? { csv: text } : (JSON.parse(text) as unknown);
+      const created = await postCases(productId, payload);
+      await loadProduct();
+      if (created[0]) {
+        setSelection({ kind: "case", caseId: created[0] });
+        setTab("case");
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Upload a CSV or JSON file");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importSampleCsv() {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/fixtures/sample-cases");
+      if (!response.ok) {
+        throw new Error("Could not load the sample CSV");
+      }
+      const csv = await response.text();
+      const created = await postCases(productId, { csv });
+      await loadProduct();
+      if (created[0]) {
+        setSelection({ kind: "case", caseId: created[0] });
+        setTab("case");
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not parse sample CSV");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteCase(testCase: ProductCase) {
+    const confirmed = window.confirm(`Delete “${testCase.title}”? This cannot be undone.`);
+    if (!confirmed) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/cases/${testCase.id}`, { method: "DELETE" });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not delete case");
+      }
+      const loaded = await loadProduct();
+      setRun(null);
+      const next = loaded.cases[0];
+      setSelection(next ? { kind: "case", caseId: next.id } : { kind: "new-case" });
+      if (!next) {
+        setDraft(emptyPrompt("/"));
+      }
+      setTab("case");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not delete case");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runCase(testCase: ProductCase) {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/cases/${testCase.id}/runs`, { method: "POST" });
+      const data = (await response.json()) as { id?: string; error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not start run");
+      }
+      if (!data.id) {
+        throw new Error("Run was not created");
+      }
+      await loadProduct();
+      setRun(null);
+      setSelection({ kind: "run", caseId: testCase.id, runId: data.id });
+      setTab("browser");
+      await poll(data.id);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not start run");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex h-full flex-col bg-zinc-950 text-zinc-200">
+      <header className="flex h-10 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-900 px-3">
+        <div className="flex min-w-0 items-center gap-3 text-sm">
+          <Link href="/" className="text-zinc-400 hover:text-zinc-100">
+            Products
+          </Link>
+          <span className="text-zinc-600">/</span>
+          <span className="truncate text-zinc-100">{product?.name ?? "…"}</span>
+          {selectedCase ? (
+            <>
+              <span className="text-zinc-600">/</span>
+              <span className="truncate text-zinc-300">{selectedCase.title}</span>
+            </>
+          ) : null}
+          {run ? (
+            <span className={`font-mono text-xs ${statusTone(run.status)}`}>
+              {run.status}
+            </span>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-2">
+          {selectedCase ? (
+            <>
+              <button
+                type="button"
+                disabled={busy || running}
+                onClick={() => void deleteCase(selectedCase)}
+                className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-red-300 disabled:opacity-40"
+              >
+                Delete
+              </button>
+              <button
+                type="button"
+                disabled={busy || running}
+                onClick={() => void runCase(selectedCase)}
+                className="rounded-md bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-900 disabled:opacity-40"
+              >
+                {busy || running ? "Running…" : "Run case"}
+              </button>
+            </>
+          ) : null}
+        </div>
+      </header>
+
+      {error ? (
+        <p className="border-b border-red-900 bg-red-950 px-3 py-1.5 text-xs text-red-300" role="alert">
+          {error}
+        </p>
+      ) : null}
+
+      <div className="flex min-h-0 flex-1">
+        <aside className="flex w-80 shrink-0 flex-col border-r border-zinc-800 bg-zinc-900">
+          <div className="flex items-center justify-between border-b border-zinc-800 px-3 py-2">
+            <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+              Test cases
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                onClick={() => {
+                  setDraft(emptyPrompt("/"));
+                  setSelection({ kind: "new-case" });
+                  setTab("case");
+                  setRun(null);
+                }}
+              >
+                Add case
+              </button>
+              <button
+                type="button"
+                className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                onClick={() => fileRef.current?.click()}
+              >
+                Upload CSV
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+                onClick={() => void importSampleCsv()}
+              >
+                Sample
+              </button>
+            </div>
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="text/csv,.csv,application/json,.json"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) {
+                void uploadCase(file);
+              }
+              event.target.value = "";
+            }}
+          />
+          <div className="min-h-0 flex-1 overflow-auto py-1">
+            {!product ? (
+              <p className="px-3 py-2 text-xs text-zinc-500">Loading…</p>
+            ) : product.cases.length === 0 ? (
+              <p className="px-3 py-2 text-xs text-zinc-500">
+                No cases yet. Add one, upload a CSV, or parse the sample.
+              </p>
+            ) : (
+              product.cases.map((testCase) => (
+                <div key={testCase.id}>
+                  <TreeButton
+                    active={selection?.kind === "case" && selection.caseId === testCase.id}
+                    depth={0}
+                    label={testCase.title}
+                    meta={testCase.status}
+                    metaClass={statusTone(testCase.status)}
+                    onClick={() => {
+                      setDraft(copyPrompt(testCase.prompt));
+                      setSelection({ kind: "case", caseId: testCase.id });
+                      setTab("case");
+                      setRun(null);
+                    }}
+                  />
+                  {testCase.runs.map((summary) => (
+                    <div key={summary.id}>
+                      <TreeButton
+                        active={
+                          Boolean(
+                            selection &&
+                              "runId" in selection &&
+                              selection.runId === summary.id &&
+                              selection.kind === "run",
+                          )
+                        }
+                        depth={1}
+                        label={`run ${shortId(summary.id)}`}
+                        meta={summary.status}
+                        metaClass={statusTone(summary.status)}
+                        onClick={() => {
+                          setSelection({
+                            kind: "run",
+                            caseId: testCase.id,
+                            runId: summary.id,
+                          });
+                          setTab("browser");
+                        }}
+                      />
+                      {run &&
+                      selection &&
+                      "runId" in selection &&
+                      selection.runId === summary.id
+                        ? run.steps.map((step) => (
+                            <TreeButton
+                              key={step.id}
+                              active={
+                                selection.kind === "step" && selection.stepId === step.id
+                              }
+                              depth={2}
+                              label={`${step.actionType}  ${stepLabel(step)}`}
+                              meta={step.ok ? "ok" : "fail"}
+                              metaClass={statusTone(step.ok ? "ok" : "fail")}
+                              onClick={() => {
+                                setSelection({
+                                  kind: "step",
+                                  caseId: testCase.id,
+                                  runId: summary.id,
+                                  stepId: step.id,
+                                });
+                                setTab("browser");
+                              }}
+                            />
+                          ))
+                        : null}
+                    </div>
+                  ))}
+                </div>
+              ))
+            )}
+          </div>
+        </aside>
+
+        <section className="flex min-w-0 flex-1 flex-col bg-zinc-950">
+          <div className="flex h-9 shrink-0 items-center border-b border-zinc-800 bg-zinc-900">
+            <EditorTabButton
+              active={tab === "case"}
+              onClick={() => setTab("case")}
+              label="Case"
+            />
+            <EditorTabButton
+              active={tab === "browser"}
+              onClick={() => setTab("browser")}
+              label="Browser"
+            />
+            <EditorTabButton
+              active={tab === "video"}
+              onClick={() => setTab("video")}
+              label="Video"
+              muted={!video}
+            />
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto p-4">
+            {tab === "case" ? (
+              <CasePane
+                selection={selection}
+                product={product}
+                testCase={selectedCase}
+                draft={draft}
+                setDraft={setDraft}
+                busy={busy}
+                onSaveCase={() => void saveCase()}
+              />
+            ) : null}
+            {tab === "browser" ? (
+              <BrowserPane
+                run={run}
+                running={running}
+                screenshot={screenshot}
+                step={selectedStep}
+              />
+            ) : null}
+            {tab === "video" ? (
+              <VideoPane videoUrl={video?.url ?? null} running={running} />
+            ) : null}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function CasePane({
+  selection,
+  product,
+  testCase,
+  draft,
+  setDraft,
+  busy,
+  onSaveCase,
+}: {
+  selection: Selection | null;
+  product: Product | null;
+  testCase: ProductCase | null;
+  draft: CasePrompt;
+  setDraft: (prompt: CasePrompt) => void;
+  busy: boolean;
+  onSaveCase: () => void;
+}) {
+  if (selection?.kind === "new-case" || testCase) {
+    return (
+      <CaseForm
+        prompt={draft}
+        onChange={setDraft}
+        onSubmit={onSaveCase}
+        busy={busy}
+        submitLabel={testCase ? "Save changes" : "Save case"}
+      />
+    );
+  }
+
+  return (
+    <EmptyState
+      title={product ? product.name : "Product"}
+      body="Select a test case, add one with What / When / Where, or parse a CSV into this product only."
+    >
+      <a
+        href="/api/fixtures/sample-cases"
+        download="sample-cases.csv"
+        className="mt-3 inline-block text-xs text-zinc-400 underline decoration-zinc-700 underline-offset-4 hover:text-zinc-200"
+      >
+        Download sample CSV
+      </a>
+    </EmptyState>
+  );
+}
+
+function TreeButton({
+  active,
+  depth,
+  label,
+  meta,
+  metaClass,
+  onClick,
+}: {
+  active: boolean;
+  depth: number;
+  label: string;
+  meta?: string;
+  metaClass?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full items-center gap-2 px-3 py-1 text-left text-xs ${
+        active ? "bg-zinc-800 text-zinc-50" : "text-zinc-400 hover:bg-zinc-800/60"
+      }`}
+      style={{ paddingLeft: `${12 + depth * 14}px` }}
+    >
+      <span className="min-w-0 flex-1 truncate font-mono">{label}</span>
+      {meta ? (
+        <span className={`shrink-0 ${metaClass ?? "text-zinc-600"}`}>{meta}</span>
+      ) : null}
+    </button>
+  );
+}
+
+function EditorTabButton({
+  active,
+  label,
+  muted,
+  onClick,
+}: {
+  active: boolean;
+  label: string;
+  muted?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`h-9 border-r border-zinc-800 px-4 text-xs ${
+        active
+          ? "bg-zinc-950 text-zinc-100"
+          : muted
+            ? "text-zinc-600 hover:text-zinc-400"
+            : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+      }`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function BrowserPane({
+  run,
+  running,
+  screenshot,
+  step,
+}: {
+  run: Run | null;
+  running: boolean;
+  screenshot: Artifact | undefined;
+  step: Step | null;
+}) {
+  if (!run) {
+    return (
+      <EmptyState
+        title="No run selected"
+        body="Run a case to watch the live browser. Video is generated after the session."
+      />
+    );
+  }
+  if (running) {
+    return <LiveBrowser runId={run.id} step={step} />;
+  }
+  if (screenshot) {
+    return (
+      <div className="flex h-full flex-col gap-2">
+        <p className="text-xs text-zinc-500">
+          {step
+            ? `Step ${step.index + 1} · ${step.actionType} · ${stepLabel(step)}`
+            : "Last captured frame"}
+        </p>
+        {run.problemNote ? (
+          <p className="text-xs text-amber-200/80">{run.problemNote}</p>
+        ) : null}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={screenshot.url}
+          alt="Run screenshot"
+          className="h-full max-h-full w-full object-contain object-top"
+        />
+      </div>
+    );
+  }
+  return <EmptyState title="No browser frame" body="This run did not capture a page." />;
+}
+
+function LiveBrowser({ runId, step }: { runId: string; step: Step | null }) {
+  const [frame, setFrame] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let current: string | null = null;
+
+    async function pull() {
+      try {
+        const response = await fetch(`/api/runs/${runId}/frame`, { cache: "no-store" });
+        if (!response.ok || response.status === 204 || cancelled) {
+          return;
+        }
+        const blob = await response.blob();
+        if (blob.size === 0 || cancelled) {
+          return;
+        }
+        const next = URL.createObjectURL(blob);
+        const previous = current;
+        current = next;
+        setFrame(next);
+        if (previous) {
+          URL.revokeObjectURL(previous);
+        }
+      } catch {
+        /* keep last frame */
+      }
+    }
+
+    void pull();
+    const timer = window.setInterval(() => {
+      void pull();
+    }, 120);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      if (current) {
+        URL.revokeObjectURL(current);
+      }
+    };
+  }, [runId]);
+
+  if (!frame) {
+    return (
+      <EmptyState
+        title="Opening browser"
+        body="The live page appears as Chromium paints. Stay on Browser while the test runs."
+      />
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col gap-2">
+      <p className="flex items-center gap-2 text-xs text-zinc-500">
+        <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+          Live
+        </span>
+        {step
+          ? `Step ${step.index + 1} · ${step.actionType} · ${stepLabel(step)}`
+          : "Chromium session"}
+      </p>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={frame}
+        alt="Live browser"
+        className="h-full max-h-full w-full bg-black object-contain object-top"
+      />
+    </div>
+  );
+}
+
+function VideoPane({
+  videoUrl,
+  running,
+}: {
+  videoUrl: string | null;
+  running: boolean;
+}) {
+  if (videoUrl) {
+    return (
+      <video
+        className="h-full w-full bg-black object-contain"
+        src={videoUrl}
+        controls
+        playsInline
+      />
+    );
+  }
+  return (
+    <EmptyState
+      title={running ? "Recording after the run" : "No video yet"}
+      body="Video is generated when Playwright finishes the session. Stay on Browser while the test runs."
+    />
+  );
+}
+
+function EmptyState({
+  title,
+  body,
+  children,
+}: {
+  title: string;
+  body: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex h-full items-center justify-center">
+      <div className="max-w-sm text-center">
+        <p className="text-sm font-medium text-zinc-200">{title}</p>
+        <p className="mt-1 text-xs leading-5 text-zinc-500">{body}</p>
+        {children}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,69 @@
+# WitnessAI
+
+English cases become browser traces, videos, and tours. Cypress is an export, not the engine.
+
+Week-1 scope: a hello run. Paste-a-case, target login, and tour editing wait until this path is green.
+
+## Stack
+
+Next.js control plane, Postgres, Playwright worker, MinIO, Redis/BullMQ. LLM parse/summarize is stubbed (NVIDIA OpenAI-compatible by default, Anthropic as a switch).
+
+## Prerequisites
+
+- Node 22+
+- pnpm 9 (`corepack enable && corepack prepare pnpm@9.15.9 --activate`)
+- Docker
+
+## First run
+
+```bash
+cp .env.example .env
+cp .env.example packages/db/.env
+cp .env.example apps/web/.env.local
+
+docker compose up -d
+pnpm install
+pnpm --filter worker exec playwright install chromium
+pnpm db:generate
+pnpm db:migrate
+pnpm dev
+```
+
+Open [http://localhost:3000/runs/hello](http://localhost:3000/runs/hello) and click **Run hello**.
+
+That enqueues a BullMQ job. The worker loads `/fixtures/hello.html`, clicks the button, then writes:
+
+- `trace.json` (source of truth)
+- a screenshot
+- a WebM video
+
+Artifacts land in MinIO (`http://localhost:9001`, user `witness` / `witnesssecret`). The hello page polls the run and plays the video.
+
+## Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Postgres (`localhost:5433` via Compose; host 5432 is often already taken) |
+| `REDIS_URL` | BullMQ |
+| `S3_*` | MinIO |
+| `WEB_URL` | Where the worker loads the hello fixture |
+| `TARGET_TZ` | `Africa/Lagos` (relative times later) |
+| `DEV_AUTH_BYPASS` | Skip Clerk until keys exist |
+| `AI_PROVIDER` / `AI_BASE_URL` / `AI_API_KEY` | Unused until CaseSpec parsing |
+
+## Adding a real target later
+
+A Target is any web app: `baseUrl` + Playwright UI login saved as `storageState`. Wait strategy and selector preference are per target. The demo Laravel CRM is one optional target, not part of this product.
+
+Point the worker at a host app with `http://host.docker.internal:<port>` if the worker is in Docker. Week-1 runs the web app and worker on the host; Compose only runs Postgres, Redis, and MinIO.
+
+## Layout
+
+```
+apps/web          Next.js control plane
+apps/worker       Playwright + BullMQ
+packages/schema   Zod: CaseSpec, Trace, Tour
+packages/db       Prisma
+packages/prompts  Versioned LLM prompts (not wired)
+fixtures/cases    Sample English cases
+```

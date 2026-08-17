@@ -1,0 +1,41 @@
+import "./env.js";
+import { Worker } from "bullmq";
+import { Redis } from "ioredis";
+import { prisma } from "@witnessai/db";
+import { RUNS_QUEUE, type RunJobData } from "@witnessai/schema";
+import { runSpec } from "./spec-run.js";
+
+const connection = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379", {
+  maxRetriesPerRequest: null,
+});
+
+const worker = new Worker<RunJobData>(
+  RUNS_QUEUE,
+  async (job) => {
+    if (job.data.kind !== "spec" && job.data.kind !== "hello") {
+      throw new Error(`Unsupported job kind: ${String(job.data.kind)}`);
+    }
+    await runSpec(job.data.runId);
+  },
+  { connection, concurrency: 1 },
+);
+
+worker.on("completed", (job) => {
+  console.log(`run completed: ${job.data.runId}`);
+});
+
+worker.on("failed", (job, error) => {
+  console.error(`run failed: ${job?.data.runId ?? "unknown"}`, error);
+});
+
+async function shutdown() {
+  await worker.close();
+  await connection.quit();
+  await prisma.$disconnect();
+  process.exit(0);
+}
+
+process.on("SIGINT", () => void shutdown());
+process.on("SIGTERM", () => void shutdown());
+
+console.log(`WitnessAI worker listening on queue ${RUNS_QUEUE}`);

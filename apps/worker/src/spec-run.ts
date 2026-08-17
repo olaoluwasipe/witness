@@ -1,0 +1,737 @@
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
+import { prisma } from "@witnessai/db";
+import {
+  caseSpecSchema,
+  traceSchema,
+  type CaseSpec,
+  type Trace,
+  type TraceAction,
+  type TraceActionType,
+} from "@witnessai/schema";
+import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
+import { startScreencast } from "./screencast.js";
+import { uploadFile, uploadJson } from "./s3.js";
+import { resolveTargetUrl } from "./urls.js";
+
+const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
+const STEP_DWELL_MS = 1_100;
+const ACTION_SETTLE_MS = 350;
+
+const HELLO_SPEC: CaseSpec = caseSpecSchema.parse({
+  version: "1",
+  title: "hello",
+  steps: [
+    { id: "s1", intent: "navigate", route: "/fixtures/hello.html" },
+    { id: "s2", intent: "click", target: "Say hello" },
+  ],
+  expects: [
+    { kind: "visible_text", texts: ["Hello from WitnessAI"] },
+    { kind: "no_js_errors" },
+  ],
+});
+
+type TargetConfig = {
+  baseUrl: string;
+  viewport: { width: number; height: number };
+  timezone: string;
+  selectorPreference: string[];
+  waitStrategy: string;
+};
+
+type ConsoleError = NonNullable<Trace["console"]>[number];
+type NetworkFailure = NonNullable<Trace["networkFailures"]>[number];
+
+export async function runSpec(runId: string) {
+  const startedAt = new Date();
+  const record = await prisma.run.findUnique({
+    where: { id: runId },
+    include: {
+      case: { include: { target: true } },
+      target: true,
+    },
+  });
+  if (!record) {
+    throw new Error(`Run ${runId} not found`);
+  }
+
+  const { spec, target } = loadSpecAndTarget(record);
+  await prisma.run.update({
+    where: { id: runId },
+    data: { status: "running", startedAt, specSnapshot: spec },
+  });
+
+  const workDir = await mkdtemp(join(tmpdir(), "witness-spec-"));
+  const videoDir = join(workDir, "video");
+  await mkdir(videoDir, { recursive: true });
+
+  const consoleErrors: ConsoleError[] = [];
+  const networkFailures: NetworkFailure[] = [];
+  const actions: TraceAction[] = [];
+
+  let browser: Browser | undefined;
+  let context: BrowserContext | undefined;
+  let page: Page | undefined;
+  let closed = false;
+  let stopScreencast: () => Promise<void> = async () => undefined;
+
+  const closeBrowser = async () => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    await stopScreencast().catch(() => undefined);
+    await page?.close().catch(() => undefined);
+    await context?.close().catch(() => undefined);
+    await browser?.close().catch(() => undefined);
+  };
+
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      slowMo: 180,
+      ...(process.env.PLAYWRIGHT_CHROME_CHANNEL
+        ? { channel: process.env.PLAYWRIGHT_CHROME_CHANNEL }
+        : {}),
+    });
+    context = await browser.newContext({
+      viewport: target.viewport,
+      timezoneId: target.timezone,
+      recordVideo: { dir: videoDir, size: target.viewport },
+    });
+    page = await context.newPage();
+    page.setDefaultTimeout(12_000);
+    stopScreencast = await startScreencast(page, runId);
+
+    page.on("console", (message) => {
+      if (message.type() === "error") {
+        consoleErrors.push({
+          level: "error",
+          text: message.text(),
+          timestamp: new Date().toISOString(),
+          url: page?.url(),
+        });
+      }
+    });
+    page.on("pageerror", (error) => {
+      consoleErrors.push({
+        level: "error",
+        text: error.message,
+        timestamp: new Date().toISOString(),
+        url: page?.url(),
+      });
+    });
+    page.on("response", (response) => {
+      if (response.status() >= 400) {
+        networkFailures.push({
+          url: response.url(),
+          status: response.status(),
+          method: response.request().method(),
+          timestamp: new Date().toISOString(),
+        });
+      }
+    });
+
+    for (const step of spec.steps) {
+      const index = actions.length;
+      const started = Date.now();
+      try {
+        const result = await executeStep(page, step, target);
+        await pause(STEP_DWELL_MS);
+        const screenshot = await captureScreenshot(page, workDir, runId, index);
+        actions.push(
+          makeAction({
+            index,
+            type: result.type,
+            caseStepId: step.id,
+            started,
+            url: page.url(),
+            selector: result.selector,
+            candidates: result.candidates,
+            value: result.value,
+            screenshot,
+            ok: true,
+            error: null,
+          }),
+        );
+      } catch (error) {
+        const screenshot = await captureScreenshot(page, workDir, runId, index).catch(
+          () => null,
+        );
+        const message = error instanceof Error ? error.message : "Step failed";
+        actions.push(
+          makeAction({
+            index,
+            type: actionTypeFor(step.intent),
+            caseStepId: step.id,
+            started,
+            url: page.url(),
+            selector: step.target ?? step.route ?? null,
+            candidates: [],
+            value: step.value ?? null,
+            screenshot,
+            ok: false,
+            error: message,
+          }),
+        );
+        break;
+      }
+    }
+
+    if (actions.every((action) => action.ok)) {
+      for (const expect of spec.expects) {
+        const index = actions.length;
+        const started = Date.now();
+        try {
+          const result = await executeExpect(page, expect, target, consoleErrors);
+          await pause(STEP_DWELL_MS);
+          const screenshot = await captureScreenshot(page, workDir, runId, index);
+          actions.push(
+            makeAction({
+              index,
+              type: "assert",
+              caseStepId: `expect-${index}`,
+              started,
+              url: page.url(),
+              selector: result.selector,
+              candidates: result.candidates,
+              value: result.value,
+              screenshot,
+              ok: true,
+              error: null,
+            }),
+          );
+        } catch (error) {
+          const screenshot = await captureScreenshot(page, workDir, runId, index).catch(
+            () => null,
+          );
+          const message = error instanceof Error ? error.message : "Expectation failed";
+          actions.push(
+            makeAction({
+              index,
+              type: "assert",
+              caseStepId: `expect-${index}`,
+              started,
+              url: page.url(),
+              selector: null,
+              candidates: [],
+              value: expect.kind === "visible_text" ? expect.texts.join(", ") : expect.kind,
+              screenshot,
+              ok: false,
+              error: message,
+            }),
+          );
+          break;
+        }
+      }
+    }
+
+    await closeBrowser();
+
+    const videoFiles = await readdir(videoDir);
+    const videoName = videoFiles.find((name) => name.endsWith(".webm"));
+    const videoKey = videoName ? `runs/${runId}/session.webm` : null;
+    if (videoName && videoKey) {
+      await uploadFile(videoKey, join(videoDir, videoName), "video/webm");
+    }
+
+    const finishedAt = new Date();
+    const failed = actions.find((action) => !action.ok);
+    const trace = traceSchema.parse({
+      version: "1",
+      runId,
+      startedAt: startedAt.toISOString(),
+      finishedAt: finishedAt.toISOString(),
+      viewport: target.viewport,
+      baseUrl: target.baseUrl,
+      actions,
+      console: consoleErrors,
+      networkFailures,
+    });
+    const traceKey = `runs/${runId}/trace.json`;
+    await uploadJson(traceKey, trace);
+
+    await persistOutcome({
+      runId,
+      actions,
+      trace,
+      traceKey,
+      videoKey,
+      status: failed ? "failed" : "passed",
+      finishedAt,
+      failingStepIndex: failed?.index ?? null,
+      problemNote: failed
+        ? `Failed at step ${failed.index + 1} (${failed.type}): ${failed.error}`
+        : null,
+      consoleErrors,
+      networkFailures,
+    });
+  } catch (error) {
+    await closeBrowser();
+    const message = error instanceof Error ? error.message : "Spec run failed";
+    await prisma.run.update({
+      where: { id: runId },
+      data: {
+        status: "error",
+        finishedAt: new Date(),
+        problemNote: message,
+        consoleErrors,
+        networkFailures,
+      },
+    });
+    throw error;
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+function loadSpecAndTarget(record: {
+  specSnapshot: unknown;
+  case: {
+    spec: unknown;
+    target: {
+      baseUrl: string;
+      viewport: unknown;
+      timezone: string;
+      selectorPreference: unknown;
+      waitStrategy: string;
+    } | null;
+  } | null;
+  target: {
+    baseUrl: string;
+    viewport: unknown;
+    timezone: string;
+    selectorPreference: unknown;
+    waitStrategy: string;
+  } | null;
+}): { spec: CaseSpec; target: TargetConfig } {
+  const rawSpec = record.case?.spec ?? record.specSnapshot;
+  const spec = rawSpec
+    ? caseSpecSchema.parse(rawSpec)
+    : HELLO_SPEC;
+  const row = record.case?.target ?? record.target;
+  const baseUrl =
+    row?.baseUrl ?? process.env.WEB_URL ?? "http://localhost:3000";
+
+  return {
+    spec,
+    target: {
+      baseUrl,
+      viewport: readViewport(row?.viewport),
+      timezone: row?.timezone ?? process.env.TARGET_TZ ?? "Africa/Lagos",
+      selectorPreference: readStringArray(
+        row?.selectorPreference,
+        DEFAULT_SELECTOR_PREFERENCE,
+      ),
+      waitStrategy: row?.waitStrategy ?? "load",
+    },
+  };
+}
+
+async function executeStep(
+  page: Page,
+  step: CaseSpec["steps"][number],
+  target: TargetConfig,
+): Promise<{
+  type: TraceActionType;
+  selector: string | null;
+  candidates: string[];
+  value: string | null;
+}> {
+  switch (step.intent) {
+    case "navigate": {
+      const url = resolveTargetUrl(target.baseUrl, step.route);
+      const waitUntil = target.waitStrategy === "networkidle_capped" ? "domcontentloaded" : "load";
+      await page.goto(url, { waitUntil });
+      if (target.waitStrategy === "networkidle_capped") {
+        await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+      }
+      return { type: "goto", selector: null, candidates: [], value: url };
+    }
+    case "click": {
+      const found = await resolveLocator(
+        page,
+        required(step.target, "click needs a target"),
+        target.selectorPreference,
+        "click",
+      );
+      await showInView(found.locator);
+      await found.locator.click();
+      return {
+        type: "click",
+        selector: found.selector,
+        candidates: found.candidates,
+        value: step.target ?? null,
+      };
+    }
+    case "set": {
+      const found = await resolveLocator(
+        page,
+        required(step.target, "set needs a target"),
+        target.selectorPreference,
+        "fill",
+      );
+      await showInView(found.locator);
+      await found.locator.fill(required(step.value, "set needs a value"));
+      return {
+        type: "fill",
+        selector: found.selector,
+        candidates: found.candidates,
+        value: step.value ?? null,
+      };
+    }
+    case "choose": {
+      const found = await resolveLocator(
+        page,
+        required(step.target, "choose needs a target"),
+        target.selectorPreference,
+        "fill",
+      );
+      await showInView(found.locator);
+      await chooseValue(page, found.locator, required(step.value, "choose needs a value"));
+      return {
+        type: "select",
+        selector: found.selector,
+        candidates: found.candidates,
+        value: step.value ?? null,
+      };
+    }
+    case "submit": {
+      if (step.target) {
+        const found = await resolveLocator(
+          page,
+          step.target,
+          target.selectorPreference,
+          "click",
+        );
+        await showInView(found.locator);
+        await found.locator.click();
+        return {
+          type: "click",
+          selector: found.selector,
+          candidates: found.candidates,
+          value: step.target,
+        };
+      }
+      const submit = page.locator('button[type="submit"], input[type="submit"]').first();
+      if (await submit.isVisible().catch(() => false)) {
+        await showInView(submit);
+        await submit.click();
+        return {
+          type: "click",
+          selector: 'button[type="submit"]',
+          candidates: ['button[type="submit"]'],
+          value: null,
+        };
+      }
+      await page.keyboard.press("Enter");
+      return { type: "press", selector: null, candidates: [], value: "Enter" };
+    }
+    case "wait": {
+      const ms = parseTimeout(step.value ?? step.target);
+      if (ms !== null) {
+        await pause(ms);
+        return { type: "wait", selector: null, candidates: [], value: String(ms) };
+      }
+      const found = await resolveLocator(
+        page,
+        required(step.target, "wait needs a target or timeout"),
+        target.selectorPreference,
+        "any",
+      );
+      await found.locator.waitFor({ state: "visible" });
+      return {
+        type: "wait",
+        selector: found.selector,
+        candidates: found.candidates,
+        value: step.target ?? null,
+      };
+    }
+    case "assert": {
+      return executeExpect(
+        page,
+        step.value && step.target
+          ? { kind: "field_or_text", target: step.target, value: step.value }
+          : step.target
+            ? { kind: "visible_text", texts: [step.target] }
+            : { kind: "visible_text", texts: [required(step.value, "assert needs a target or value")] },
+        target,
+        [],
+      );
+    }
+    default:
+      throw new Error(`Unsupported intent: ${String(step.intent)}`);
+  }
+}
+
+async function executeExpect(
+  page: Page,
+  expect:
+    | { kind: "visible_text"; texts: string[] }
+    | { kind: "field_or_text"; target: string; value: string }
+    | { kind: "no_js_errors" },
+  target: TargetConfig,
+  consoleErrors: ConsoleError[],
+): Promise<{
+  type: TraceActionType;
+  selector: string | null;
+  candidates: string[];
+  value: string | null;
+}> {
+  if (expect.kind === "no_js_errors") {
+    if (consoleErrors.length > 0) {
+      throw new Error(consoleErrors.map((entry) => entry.text).join("; "));
+    }
+    return { type: "assert", selector: null, candidates: [], value: "no_js_errors" };
+  }
+  if (expect.kind === "visible_text") {
+    for (const text of expect.texts) {
+      const locator = page.getByText(text, { exact: false }).first();
+      await locator.waitFor({ state: "visible" });
+      await showInView(locator);
+    }
+    return {
+      type: "assert",
+      selector: expect.texts.map((text) => `text=${text}`).join(", "),
+      candidates: expect.texts,
+      value: expect.texts.join(", "),
+    };
+  }
+
+  const found = await resolveLocator(page, expect.target, target.selectorPreference, "any");
+  await showInView(found.locator);
+  const inputValue = await found.locator.inputValue().catch(() => null);
+  const text = (await found.locator.innerText().catch(() => "")).trim();
+  if (inputValue !== expect.value && !text.includes(expect.value)) {
+    throw new Error(
+      `Expected "${expect.target}" to be "${expect.value}", got "${inputValue ?? text}"`,
+    );
+  }
+  return {
+    type: "assert",
+    selector: found.selector,
+    candidates: found.candidates,
+    value: expect.value,
+  };
+}
+
+async function chooseValue(page: Page, locator: Locator, value: string) {
+  const tag = await locator.evaluate((element) => element.tagName.toLowerCase());
+  if (tag === "select") {
+    try {
+      await locator.selectOption({ label: value });
+    } catch {
+      await locator.selectOption({ value });
+    }
+    return;
+  }
+  await locator.click();
+  const option = page.getByRole("option", { name: value });
+  if ((await option.count()) > 0) {
+    await option.first().click();
+    return;
+  }
+  await page.getByText(value, { exact: false }).first().click();
+}
+
+async function showInView(locator: Locator) {
+  await locator.evaluate((element) => {
+    element.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+  }).catch(async () => {
+    await locator.scrollIntoViewIfNeeded();
+  });
+  await pause(ACTION_SETTLE_MS);
+}
+
+async function pause(ms: number) {
+  await new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+async function captureScreenshot(
+  page: Page,
+  workDir: string,
+  runId: string,
+  index: number,
+) {
+  const name = `${String(index).padStart(3, "0")}.png`;
+  const path = join(workDir, name);
+  await page.screenshot({ path, fullPage: false, animations: "disabled" });
+  const key = `runs/${runId}/${name}`;
+  await uploadFile(key, path, "image/png");
+  return key;
+}
+
+function makeAction(input: {
+  index: number;
+  type: TraceActionType;
+  caseStepId: string;
+  started: number;
+  url: string;
+  selector: string | null;
+  candidates: string[];
+  value: string | null;
+  screenshot: string | null;
+  ok: boolean;
+  error: string | null;
+}): TraceAction {
+  return {
+    index: input.index,
+    type: input.type,
+    caseStepId: input.caseStepId,
+    timestamp: new Date(input.started).toISOString(),
+    durationMs: Date.now() - input.started,
+    url: input.url,
+    selector: input.selector,
+    selectorCandidates: input.candidates,
+    value: input.value,
+    screenshot: input.screenshot,
+    ok: input.ok,
+    error: input.error,
+  };
+}
+
+function actionTypeFor(intent: CaseSpec["steps"][number]["intent"]): TraceActionType {
+  switch (intent) {
+    case "navigate":
+      return "goto";
+    case "set":
+      return "fill";
+    case "choose":
+      return "select";
+    case "wait":
+      return "wait";
+    case "assert":
+      return "assert";
+    default:
+      return "click";
+  }
+}
+
+async function persistOutcome(input: {
+  runId: string;
+  actions: TraceAction[];
+  trace: Trace;
+  traceKey: string;
+  videoKey: string | null;
+  status: "passed" | "failed";
+  finishedAt: Date;
+  failingStepIndex: number | null;
+  problemNote: string | null;
+  consoleErrors: ConsoleError[];
+  networkFailures: NetworkFailure[];
+}) {
+  await prisma.step.deleteMany({ where: { runId: input.runId } });
+  await prisma.artifact.deleteMany({ where: { runId: input.runId } });
+
+  const screenshotIds = new Map<string, string>();
+  for (const action of input.actions) {
+    if (!action.screenshot || screenshotIds.has(action.screenshot)) {
+      continue;
+    }
+    const artifact = await prisma.artifact.create({
+      data: {
+        runId: input.runId,
+        kind: "screenshot",
+        s3Key: action.screenshot,
+        contentType: "image/png",
+      },
+    });
+    screenshotIds.set(action.screenshot, artifact.id);
+  }
+
+  if (input.videoKey) {
+    await prisma.artifact.create({
+      data: {
+        runId: input.runId,
+        kind: "video",
+        s3Key: input.videoKey,
+        contentType: "video/webm",
+      },
+    });
+  }
+
+  await prisma.artifact.create({
+    data: {
+      runId: input.runId,
+      kind: "trace_json",
+      s3Key: input.traceKey,
+      contentType: "application/json",
+    },
+  });
+
+  await prisma.step.createMany({
+    data: input.actions.map((action) => ({
+      runId: input.runId,
+      index: action.index,
+      intent: action.caseStepId ?? null,
+      actionType: action.type,
+      selector: action.selector,
+      url: action.url,
+      ok: action.ok,
+      error: action.error,
+      screenshotArtifactId: action.screenshot
+        ? (screenshotIds.get(action.screenshot) ?? null)
+        : null,
+    })),
+  });
+
+  await prisma.run.update({
+    where: { id: input.runId },
+    data: {
+      status: input.status,
+      finishedAt: input.finishedAt,
+      failingStepIndex: input.failingStepIndex,
+      problemNote: input.problemNote,
+      trace: input.trace,
+      consoleErrors: input.consoleErrors,
+      networkFailures: input.networkFailures,
+    },
+  });
+}
+
+function required(value: string | undefined, message: string) {
+  if (!value?.trim()) {
+    throw new Error(message);
+  }
+  return value;
+}
+
+function parseTimeout(value: string | undefined) {
+  if (!value) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  return Number(trimmed);
+}
+
+function readViewport(value: unknown) {
+  if (value && typeof value === "object" && "width" in value && "height" in value) {
+    const width = Number((value as { width: unknown }).width);
+    const height = Number((value as { height: unknown }).height);
+    if (width > 0 && height > 0) {
+      return { width, height };
+    }
+  }
+  return DEFAULT_VIEWPORT;
+}
+
+function readStringArray(value: unknown, fallback: string[]) {
+  if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+    return value;
+  }
+  if (typeof value === "string") {
+    try {
+      return readStringArray(JSON.parse(value), fallback);
+    } catch {
+      return fallback;
+    }
+  }
+  return fallback;
+}
