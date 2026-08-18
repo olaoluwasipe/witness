@@ -16,6 +16,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Show cursor** — optional product toggle next to Login paints a pointer in the live browser and the run video.
 - **Duplicate case** — a copy icon on each explorer row creates a `(copy)` you can edit; runs are not copied.
 - **Case explorer** — search cases by title or English; runs stay collapsed until you expand a case.
 - **Run errors** — a slide-out on the selected run lists flow failures, page console errors, and HTTP 4xx/5xx.

@@ -5,6 +5,7 @@ import {
 } from "@witnessai/schema";
 import type { BrowserContext, BrowserContextOptions, Page } from "playwright";
 import { resolveLocator } from "../locators.js";
+import { clickLocator, fillLocator } from "../pointer.js";
 import { downloadJson, uploadJson } from "../s3.js";
 import { resolveTargetUrl } from "../urls.js";
 
@@ -32,7 +33,7 @@ export async function applyLoginRecipe(
   page: Page,
   context: BrowserContext,
   recipe: LoginRecipe,
-  target: { id: string; baseUrl: string; selectorPreference: string[] },
+  target: { id: string; baseUrl: string; selectorPreference: string[]; showCursor?: boolean },
 ): Promise<void> {
   if (recipe.kind === "cookie" || recipe.kind === "magicUrl") {
     throw new Error(`Login recipe kind "${recipe.kind}" is not implemented`);
@@ -121,13 +122,14 @@ function loginUrlOf(recipe: LoginRecipe, baseUrl: string): string | null {
 async function loginWithCredentials(
   page: Page,
   recipe: Extract<LoginRecipe, { kind: "credentials" }>,
-  target: { baseUrl: string; selectorPreference: string[] },
+  target: { baseUrl: string; selectorPreference: string[]; showCursor?: boolean },
 ) {
+  const showCursor = Boolean(target.showCursor);
   const loginUrl = resolveTargetUrl(target.baseUrl, recipe.loginUrl);
   await page.goto(loginUrl, { waitUntil: "load" });
-  await fillFirstMatch(page, USERNAME_LABELS, recipe.username, target.selectorPreference);
-  await fillFirstMatch(page, PASSWORD_LABELS, recipe.password, target.selectorPreference);
-  await submitLogin(page, target.selectorPreference);
+  await fillFirstMatch(page, USERNAME_LABELS, recipe.username, target.selectorPreference, showCursor);
+  await fillFirstMatch(page, PASSWORD_LABELS, recipe.password, target.selectorPreference, showCursor);
+  await submitLogin(page, target.selectorPreference, showCursor);
 
   if (recipe.successSelector) {
     await page.locator(recipe.successSelector).first().waitFor({ state: "visible", timeout: 15_000 });
@@ -150,12 +152,13 @@ async function fillFirstMatch(
   labels: string[],
   value: string,
   preference: string[],
+  showCursor: boolean,
 ) {
   const errors: string[] = [];
   for (const label of labels) {
     try {
       const found = await resolveLocator(page, label, preference, "fill");
-      await found.locator.fill(value);
+      await fillLocator(page, found.locator, value, showCursor);
       return;
     } catch (error) {
       errors.push(error instanceof Error ? error.message : String(error));
@@ -164,11 +167,11 @@ async function fillFirstMatch(
   throw new Error(`Could not find a login field (${labels.join(", ")})`);
 }
 
-async function submitLogin(page: Page, preference: string[]) {
+async function submitLogin(page: Page, preference: string[], showCursor: boolean) {
   for (const label of SUBMIT_LABELS) {
     try {
       const found = await resolveLocator(page, label, preference, "click");
-      await found.locator.click();
+      await clickLocator(page, found.locator, showCursor);
       return;
     } catch {
       /* try the next label */
@@ -177,7 +180,7 @@ async function submitLogin(page: Page, preference: string[]) {
 
   const submit = page.locator('button[type="submit"], input[type="submit"]').first();
   if (await submit.isVisible().catch(() => false)) {
-    await submit.click();
+    await clickLocator(page, submit, showCursor);
     return;
   }
 

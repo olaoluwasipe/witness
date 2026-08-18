@@ -28,6 +28,7 @@ model Target {
   timezone           String    @default("Africa/Lagos")
   selectorPreference Json      @default("[\"data-testid\",\"data-test\",\"data-help\",\"aria\",\"text\"]")
   waitStrategy       String    @default("load")
+  showCursor         Boolean   @default(false)
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
   cases              Case[]

@@ -11,6 +11,7 @@ const patchTargetSchema = z.object({
   name: z.string().min(1).optional(),
   baseUrl: z.string().url().optional(),
   loginRecipe: z.unknown().optional(),
+  showCursor: z.boolean().optional(),
 });
 
 export async function GET(
@@ -57,6 +58,7 @@ export async function PATCH(
       name?: string;
       baseUrl?: string;
       loginRecipe?: ReturnType<typeof mergeLoginRecipe>;
+      showCursor?: boolean;
     } = {};
 
     if (body.name) {
@@ -67,6 +69,9 @@ export async function PATCH(
     }
     if (body.loginRecipe !== undefined) {
       data.loginRecipe = mergeLoginRecipe(existing.loginRecipe, body.loginRecipe);
+    }
+    if (body.showCursor !== undefined) {
+      data.showCursor = body.showCursor;
     }
 
     const target = await prisma.target.update({

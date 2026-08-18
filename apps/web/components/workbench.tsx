@@ -22,6 +22,7 @@ type Product = {
   name: string;
   baseUrl: string;
   loginRecipe: RedactedLoginRecipe | null;
+  showCursor: boolean;
   cases: ProductCase[];
 };
 
@@ -569,12 +570,20 @@ export function Workbench({ productId }: { productId: string }) {
         </div>
         <div className="flex items-center gap-2">
           {product ? (
-            <LoginPanel
-              product={product}
-              busy={busy}
-              onSaved={(next) => setProduct(next)}
-              onError={setError}
-            />
+            <>
+              <LoginPanel
+                product={product}
+                busy={busy}
+                onSaved={(next) => setProduct(next)}
+                onError={setError}
+              />
+              <CursorToggle
+                product={product}
+                busy={busy}
+                onSaved={(next) => setProduct(next)}
+                onError={setError}
+              />
+            </>
           ) : null}
           {selectedCase ? (
             <>
@@ -1187,6 +1196,54 @@ function VideoPane({
       title={running ? "Recording after the run" : "No video yet"}
       body="Video is generated when Playwright finishes the session. Stay on Browser while the test runs."
     />
+  );
+}
+
+function CursorToggle({
+  product,
+  busy,
+  onSaved,
+  onError,
+}: {
+  product: Product;
+  busy: boolean;
+  onSaved: (product: Product) => void;
+  onError: (message: string | null) => void;
+}) {
+  const on = Boolean(product.showCursor);
+  const [saving, setSaving] = useState(false);
+
+  async function toggle() {
+    setSaving(true);
+    onError(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ showCursor: !on }),
+      });
+      const data = (await response.json()) as Product & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not update cursor");
+      }
+      onSaved(data);
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : "Could not update cursor");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      disabled={busy || saving}
+      onClick={() => void toggle()}
+      className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+    >
+      Cursor
+      <span className={`ml-2 ${on ? "text-emerald-400" : "text-zinc-500"}`}>{on ? "On" : "Off"}</span>
+    </button>
   );
 }
 

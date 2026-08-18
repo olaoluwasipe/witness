@@ -27,6 +27,7 @@ import {
   sessionLooksStale,
 } from "./auth/recipes.js";
 import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
+import { clickLocator, fillLocator, installPointer, movePointerTo } from "./pointer.js";
 import { startScreencast } from "./screencast.js";
 import { uploadFile, uploadJson } from "./s3.js";
 import { resolveTargetUrl } from "./urls.js";
@@ -57,6 +58,7 @@ type TargetConfig = {
   selectorPreference: string[];
   waitStrategy: string;
   loginRecipe: unknown;
+  showCursor: boolean;
 };
 
 type ConsoleError = NonNullable<Trace["console"]>[number];
@@ -114,7 +116,7 @@ export async function runSpec(runId: string) {
 
     browser = await chromium.launch({
       headless: true,
-      slowMo: 180,
+      slowMo: target.showCursor ? 40 : 180,
       ...(process.env.PLAYWRIGHT_CHROME_CHANNEL
         ? { channel: process.env.PLAYWRIGHT_CHROME_CHANNEL }
         : {}),
@@ -127,6 +129,9 @@ export async function runSpec(runId: string) {
     });
     page = await context.newPage();
     page.setDefaultTimeout(12_000);
+    if (target.showCursor) {
+      await installPointer(page);
+    }
     stopScreencast = await startScreencast(page, runId);
 
     if (shouldLogin && recipe && target.id && !storedState) {
@@ -134,6 +139,7 @@ export async function runSpec(runId: string) {
         id: target.id,
         baseUrl: target.baseUrl,
         selectorPreference: target.selectorPreference,
+        showCursor: target.showCursor,
       });
       signedInWithCredentials = true;
     }
@@ -289,6 +295,7 @@ export async function runSpec(runId: string) {
               id: target.id,
               baseUrl: target.baseUrl,
               selectorPreference: target.selectorPreference,
+              showCursor: target.showCursor,
             });
             signedInWithCredentials = true;
             result = await executeStep(sessionPage, step, target);
@@ -459,6 +466,7 @@ function loadSpecAndTarget(record: {
       selectorPreference: unknown;
       waitStrategy: string;
       loginRecipe: unknown;
+      showCursor: boolean;
     } | null;
   } | null;
   target: {
@@ -469,6 +477,7 @@ function loadSpecAndTarget(record: {
     selectorPreference: unknown;
     waitStrategy: string;
     loginRecipe: unknown;
+    showCursor: boolean;
   } | null;
 }): { spec: CaseSpec; target: TargetConfig } {
   const rawSpec = record.case?.spec ?? record.specSnapshot;
@@ -492,6 +501,7 @@ function loadSpecAndTarget(record: {
       ),
       waitStrategy: row?.waitStrategy ?? "load",
       loginRecipe: row?.loginRecipe ?? {},
+      showCursor: row?.showCursor ?? false,
     },
   };
 }
@@ -576,7 +586,7 @@ async function executeStep(
         "click",
       );
       await showInView(found.locator);
-      await found.locator.click();
+      await clickLocator(page, found.locator, target.showCursor);
       return {
         type: "click",
         selector: found.selector,
@@ -592,7 +602,7 @@ async function executeStep(
         "fill",
       );
       await showInView(found.locator);
-      await found.locator.fill(required(step.value, "set needs a value"));
+      await fillLocator(page, found.locator, required(step.value, "set needs a value"), target.showCursor);
       return {
         type: "fill",
         selector: found.selector,
@@ -608,7 +618,7 @@ async function executeStep(
         "fill",
       );
       await showInView(found.locator);
-      await chooseValue(page, found.locator, required(step.value, "choose needs a value"));
+      await chooseValue(page, found.locator, required(step.value, "choose needs a value"), target.showCursor);
       return {
         type: "select",
         selector: found.selector,
@@ -625,7 +635,7 @@ async function executeStep(
           "click",
         );
         await showInView(found.locator);
-        await found.locator.click();
+        await clickLocator(page, found.locator, target.showCursor);
         return {
           type: "click",
           selector: found.selector,
@@ -636,7 +646,7 @@ async function executeStep(
       const submit = page.locator('button[type="submit"], input[type="submit"]').first();
       if (await submit.isVisible().catch(() => false)) {
         await showInView(submit);
-        await submit.click();
+        await clickLocator(page, submit, target.showCursor);
         return {
           type: "click",
           selector: 'button[type="submit"]',
@@ -735,9 +745,12 @@ async function executeExpect(
   };
 }
 
-async function chooseValue(page: Page, locator: Locator, value: string) {
+async function chooseValue(page: Page, locator: Locator, value: string, showCursor: boolean) {
   const tag = await locator.evaluate((element) => element.tagName.toLowerCase());
   if (tag === "select") {
+    if (showCursor) {
+      await movePointerTo(page, locator);
+    }
     try {
       await locator.selectOption({ label: value });
     } catch {
@@ -745,13 +758,13 @@ async function chooseValue(page: Page, locator: Locator, value: string) {
     }
     return;
   }
-  await locator.click();
+  await clickLocator(page, locator, showCursor);
   const option = page.getByRole("option", { name: value });
   if ((await option.count()) > 0) {
-    await option.first().click();
+    await clickLocator(page, option.first(), showCursor);
     return;
   }
-  await page.getByText(value, { exact: false }).first().click();
+  await clickLocator(page, page.getByText(value, { exact: false }).first(), showCursor);
 }
 
 async function showInView(locator: Locator) {
