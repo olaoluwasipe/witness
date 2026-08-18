@@ -15,6 +15,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Case explorer** — search cases by title or English; runs stay collapsed until you expand a case.
 - **Run errors** — a slide-out on the selected run lists flow failures, page console errors, and HTTP 4xx/5xx.
 - **If / Yes / No blocks** — a flowchart section runs one arm of nested steps when text is on the page; per-step `if` / `unless` guards stay.
 - **Conditional steps** — `if` / `unless` guards skip a step when text is missing (or present). Otherwise is the opposite guard on the next step.

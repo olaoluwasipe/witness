@@ -244,6 +244,8 @@ export function Workbench({ productId }: { productId: string }) {
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<CasePrompt>(emptyPrompt("/"));
   const [sourceEnglish, setSourceEnglish] = useState("");
+  const [caseQuery, setCaseQuery] = useState("");
+  const [expandedCaseIds, setExpandedCaseIds] = useState<Set<string>>(() => new Set());
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadProduct = useCallback(async () => {
@@ -282,6 +284,33 @@ export function Workbench({ productId }: { productId: string }) {
     }
     return product.cases.find((item) => item.id === selection.caseId) ?? null;
   }, [product, selection]);
+
+  const visibleCases = useMemo(() => {
+    if (!product) {
+      return [];
+    }
+    const query = caseQuery.trim().toLowerCase();
+    if (!query) {
+      return product.cases;
+    }
+    return product.cases.filter(
+      (item) =>
+        item.title.toLowerCase().includes(query) ||
+        item.sourceEnglish.toLowerCase().includes(query),
+    );
+  }, [product, caseQuery]);
+
+  function toggleCaseExpanded(caseId: string) {
+    setExpandedCaseIds((current) => {
+      const next = new Set(current);
+      if (next.has(caseId)) {
+        next.delete(caseId);
+      } else {
+        next.add(caseId);
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (selection?.kind === "new-case") {
@@ -437,6 +466,7 @@ export function Workbench({ productId }: { productId: string }) {
       }
       await loadProduct();
       setRun(null);
+      setExpandedCaseIds((current) => new Set(current).add(testCase.id));
       setSelection({ kind: "run", caseId: testCase.id, runId: data.id });
       setTab("browser");
       await poll(data.id);
@@ -556,6 +586,17 @@ export function Workbench({ productId }: { productId: string }) {
               event.target.value = "";
             }}
           />
+          {product && product.cases.length > 0 ? (
+            <div className="border-b border-zinc-800 px-3 py-2">
+              <input
+                value={caseQuery}
+                onChange={(event) => setCaseQuery(event.target.value)}
+                placeholder="Search cases"
+                aria-label="Search cases"
+                className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500"
+              />
+            </div>
+          ) : null}
           <div className="min-h-0 flex-1 overflow-auto py-1">
             {!product ? (
               <p className="px-3 py-2 text-xs text-zinc-500">Loading…</p>
@@ -563,24 +604,44 @@ export function Workbench({ productId }: { productId: string }) {
               <p className="px-3 py-2 text-xs text-zinc-500">
                 No cases yet. Paste English, add a case, or upload a CSV.
               </p>
+            ) : visibleCases.length === 0 ? (
+              <p className="px-3 py-2 text-xs text-zinc-500">No cases match that search.</p>
             ) : (
-              product.cases.map((testCase) => (
+              visibleCases.map((testCase) => {
+                const expanded = expandedCaseIds.has(testCase.id);
+                return (
                 <div key={testCase.id}>
-                  <TreeButton
-                    active={selection?.kind === "case" && selection.caseId === testCase.id}
-                    depth={0}
-                    label={testCase.title}
-                    meta={testCase.status}
-                    metaClass={statusTone(testCase.status)}
-                    onClick={() => {
-                      setDraft(copyPrompt(testCase.prompt));
-                      setSourceEnglish(testCase.sourceEnglish);
-                      setSelection({ kind: "case", caseId: testCase.id });
-                      setTab("case");
-                      setRun(null);
-                    }}
-                  />
-                  {testCase.runs.map((summary) => (
+                  <div className="flex items-stretch">
+                    <button
+                      type="button"
+                      disabled={testCase.runs.length === 0}
+                      aria-label={expanded ? `Hide runs for ${testCase.title}` : `Show runs for ${testCase.title}`}
+                      aria-expanded={expanded}
+                      onClick={() => toggleCaseExpanded(testCase.id)}
+                      className="flex w-6 shrink-0 items-center justify-center text-[10px] text-zinc-600 hover:text-zinc-300 disabled:opacity-0"
+                    >
+                      {expanded ? "▾" : "▸"}
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <TreeButton
+                        active={selection?.kind === "case" && selection.caseId === testCase.id}
+                        depth={0}
+                        compact
+                        label={testCase.title}
+                        meta={testCase.status}
+                        metaClass={statusTone(testCase.status)}
+                        onClick={() => {
+                          setDraft(copyPrompt(testCase.prompt));
+                          setSourceEnglish(testCase.sourceEnglish);
+                          setSelection({ kind: "case", caseId: testCase.id });
+                          setTab("case");
+                          setRun(null);
+                        }}
+                      />
+                    </div>
+                  </div>
+                  {expanded
+                    ? testCase.runs.map((summary) => (
                     <div key={summary.id}>
                       <TreeButton
                         active={
@@ -631,9 +692,11 @@ export function Workbench({ productId }: { productId: string }) {
                           ))
                         : null}
                     </div>
-                  ))}
+                  ))
+                    : null}
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </aside>
@@ -836,6 +899,7 @@ function TreeButton({
   label,
   meta,
   metaClass,
+  compact,
   onClick,
 }: {
   active: boolean;
@@ -843,16 +907,17 @@ function TreeButton({
   label: string;
   meta?: string;
   metaClass?: string;
+  compact?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`flex w-full items-center gap-2 px-3 py-1 text-left text-xs ${
+      className={`flex w-full items-center gap-2 py-1 pr-3 text-left text-xs ${
         active ? "bg-zinc-800 text-zinc-50" : "text-zinc-400 hover:bg-zinc-800/60"
       }`}
-      style={{ paddingLeft: `${12 + depth * 14}px` }}
+      style={{ paddingLeft: compact ? 4 : 12 + depth * 14 }}
     >
       <span className="min-w-0 flex-1 truncate font-mono">{label}</span>
       {meta ? (
