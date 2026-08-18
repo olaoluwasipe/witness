@@ -16,7 +16,7 @@ The JSON must match this shape:
   "what": {
     "title": "short case name",
     "steps": [
-      { "intent": "navigate|click|choose|set|submit|wait|assert", "route": "/optional", "target": "label", "value": "optional" }
+      { "intent": "navigate|click|choose|set|submit|wait|assert", "route": "/optional", "target": "label", "value": "optional", "if": { "kind": "visible_text", "texts": ["optional"] }, "unless": { "kind": "visible_text", "texts": ["optional"] } }
     ],
     "expects": [
       { "kind": "visible_text", "texts": ["Jane"] },
@@ -37,6 +37,8 @@ Rules:
 - Always include `{ "kind": "no_js_errors" }` unless the English says otherwise.
 - Do not invent steps that are not in the English.
 - Keep relative times such as "tomorrow 10:00" as the step value. Do not resolve them.
+- Optional steps use `if` (run only when the text/field is present) or `unless` (skip when it is present). "If Accept cookies is visible, click Accept cookies" then "Otherwise click Continue" becomes two steps: one with `if`, one with `unless` on the same check.
+- Do not nest then/else arrays. Keep the step list flat.
 
 Example input:
 

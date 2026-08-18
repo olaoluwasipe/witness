@@ -1,4 +1,13 @@
-export { caseSpecSchema, type CaseSpec } from "./case-spec";
+export {
+  activeGuard,
+  caseSpecSchema,
+  guardLabel,
+  parseGuardPhrase,
+  splitGuardPrefix,
+  stepGuardSchema,
+  type CaseSpec,
+  type StepGuard,
+} from "./case-spec";
 export {
   casePromptSchema,
   compilePromptToSpec,

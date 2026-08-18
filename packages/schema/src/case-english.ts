@@ -1,4 +1,5 @@
 import { casePromptSchema, type CasePrompt } from "./case-prompt";
+import { splitGuardPrefix, type StepGuard } from "./case-spec";
 
 const INTENT_VERBS: Array<{
   verb: string;
@@ -44,14 +45,22 @@ export function parseStructuredEnglish(text: string): CasePrompt {
 
   const steps: CasePrompt["what"]["steps"] = [];
   const expectsFromSteps: string[] = [];
+  let previousIf: StepGuard | undefined;
 
   for (const line of stepLines) {
+    if (/^(if|unless|otherwise|else|or else)\b/i.test(line)) {
+      const parsed = parseEnglishSteps(line, previousIf);
+      steps.push(...parsed.steps);
+      previousIf = parsed.lastIf;
+      continue;
+    }
     if (looksLikeExpect(line)) {
       expectsFromSteps.push(stripExpectPrefix(line));
       continue;
     }
-    const parsed = parseEnglishSteps(line);
-    steps.push(...parsed);
+    const parsed = parseEnglishSteps(line, previousIf);
+    steps.push(...parsed.steps);
+    previousIf = parsed.lastIf;
   }
 
   if (steps.length === 0) {
@@ -173,8 +182,12 @@ function extractSections(text: string) {
   return { title, where, when, stepLines, expectLines, impliedRoute };
 }
 
-function parseEnglishSteps(raw: string): CasePrompt["what"]["steps"] {
-  const cleaned = stripListPrefix(raw);
+function parseEnglishSteps(
+  raw: string,
+  previousIf?: StepGuard,
+): { steps: CasePrompt["what"]["steps"]; lastIf?: StepGuard } {
+  const split = splitGuardPrefix(raw, previousIf);
+  const cleaned = split.body;
   const lower = cleaned.toLowerCase();
   const match = INTENT_VERBS.find(
     (item) => lower === item.verb || lower.startsWith(`${item.verb} `),
@@ -186,14 +199,28 @@ function parseEnglishSteps(raw: string): CasePrompt["what"]["steps"] {
   }
 
   const rest = cleaned.slice(match.verb.length).trim();
+  const guards = {
+    ...(split.if ? { if: split.if } : {}),
+    ...(split.unless ? { unless: split.unless } : {}),
+  };
   if (match.intent === "choose") {
     const parts = rest.split(/\s+and\s+/i).map((part) => part.trim()).filter(Boolean);
     if (parts.length > 1) {
-      return parts.map((part) => ({ intent: "choose" as const, ...splitTargetValue(part) }));
+      return {
+        steps: parts.map((part) => ({
+          intent: "choose" as const,
+          ...splitTargetValue(part),
+          ...guards,
+        })),
+        lastIf: split.lastIf,
+      };
     }
   }
 
-  return [stepFromIntent(match.intent, rest)];
+  return {
+    steps: [{ ...stepFromIntent(match.intent, rest), ...guards }],
+    lastIf: split.lastIf,
+  };
 }
 
 function stepFromIntent(

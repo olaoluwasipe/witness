@@ -7,8 +7,10 @@ import {
   caseSpecSchema,
   isAnonymousPersona,
   parseLoginRecipe,
+  activeGuard,
   traceSchema,
   type CaseSpec,
+  type StepGuard,
   type Trace,
   type TraceAction,
   type TraceActionType,
@@ -27,6 +29,7 @@ import { resolveTargetUrl } from "./urls.js";
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 const STEP_DWELL_MS = 1_100;
 const ACTION_SETTLE_MS = 350;
+const GUARD_TIMEOUT_MS = 800;
 
 const HELLO_SPEC: CaseSpec = caseSpecSchema.parse({
   version: "1",
@@ -167,6 +170,28 @@ export async function runSpec(runId: string) {
       const index = actions.length;
       const started = Date.now();
       try {
+        if (!(await shouldRunStep(page, step, target))) {
+          const screenshot = await captureScreenshot(page, workDir, runId, index).catch(
+            () => null,
+          );
+          actions.push(
+            makeAction({
+              index,
+              type: actionTypeFor(step.intent),
+              caseStepId: step.id,
+              started,
+              url: page.url(),
+              selector: step.target ?? step.route ?? null,
+              candidates: [],
+              value: step.value ?? null,
+              screenshot,
+              ok: true,
+              skipped: true,
+              error: "skipped",
+            }),
+          );
+          continue;
+        }
         let result = await executeStep(page, step, target);
         if (
           step.intent === "navigate" &&
@@ -381,6 +406,57 @@ function loadSpecAndTarget(record: {
       loginRecipe: row?.loginRecipe ?? {},
     },
   };
+}
+
+async function shouldRunStep(
+  page: Page,
+  step: CaseSpec["steps"][number],
+  target: TargetConfig,
+): Promise<boolean> {
+  const ifGuard = activeGuard(step.if);
+  if (ifGuard && !(await guardMatches(page, ifGuard, target))) {
+    return false;
+  }
+  const unlessGuard = activeGuard(step.unless);
+  if (unlessGuard && (await guardMatches(page, unlessGuard, target))) {
+    return false;
+  }
+  return true;
+}
+
+async function guardMatches(page: Page, guard: StepGuard, _target: TargetConfig): Promise<boolean> {
+  if (guard.kind === "visible_text") {
+    for (const text of guard.texts) {
+      const locator = page.getByText(text, { exact: false }).first();
+      const visible = await locator.isVisible().catch(() => false);
+      if (visible) {
+        continue;
+      }
+      const shown = await locator
+        .waitFor({ state: "visible", timeout: GUARD_TIMEOUT_MS })
+        .then(() => true)
+        .catch(() => false);
+      if (!shown) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  const locator = page
+    .getByLabel(guard.target, { exact: false })
+    .or(page.getByText(guard.target, { exact: false }))
+    .first();
+  const shown = await locator
+    .waitFor({ state: "visible", timeout: GUARD_TIMEOUT_MS })
+    .then(() => true)
+    .catch(() => false);
+  if (!shown) {
+    return false;
+  }
+  const inputValue = await locator.inputValue().catch(() => null);
+  const text = (await locator.innerText().catch(() => "")).trim();
+  return inputValue === guard.value || text.includes(guard.value);
 }
 
 async function executeStep(
@@ -629,6 +705,7 @@ function makeAction(input: {
   value: string | null;
   screenshot: string | null;
   ok: boolean;
+  skipped?: boolean;
   error: string | null;
 }): TraceAction {
   return {
@@ -643,6 +720,7 @@ function makeAction(input: {
     value: input.value,
     screenshot: input.screenshot,
     ok: input.ok,
+    skipped: input.skipped ?? false,
     error: input.error,
   };
 }

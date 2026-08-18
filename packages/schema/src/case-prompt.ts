@@ -4,6 +4,8 @@ import {
   caseFixtureSchema,
   caseSpecSchema,
   caseSpecStepSchema,
+  guardLabel,
+  activeGuard,
   type CaseSpec,
 } from "./case-spec";
 
@@ -31,11 +33,22 @@ export const casePromptSchema = z.object({
 export type CasePrompt = z.infer<typeof casePromptSchema>;
 
 export function compilePromptToSpec(prompt: CasePrompt): CaseSpec {
-  const steps = prompt.what.steps.map((step, index) => ({
-    ...step,
-    id: step.id ?? `s${index + 1}`,
-    route: step.route ?? (step.intent === "navigate" ? prompt.where.route : undefined),
-  }));
+  const steps = prompt.what.steps.map((step, index) => {
+    const compacted = {
+      ...step,
+      id: step.id ?? `s${index + 1}`,
+      route: step.route ?? (step.intent === "navigate" ? prompt.where.route : undefined),
+      if: activeGuard(step.if),
+      unless: activeGuard(step.unless),
+    };
+    if (!compacted.if) {
+      delete compacted.if;
+    }
+    if (!compacted.unless) {
+      delete compacted.unless;
+    }
+    return compacted;
+  });
 
   const hasNavigate = steps.some((step) => step.intent === "navigate");
   const withEntry = hasNavigate
@@ -88,7 +101,14 @@ export function promptToSourceEnglish(prompt: CasePrompt): string {
   const steps = prompt.what.steps
     .map((step, index) => {
       const bits = [step.intent, step.route, step.target, step.value].filter(Boolean);
-      return `  ${index + 1}. ${bits.join(" ")}`;
+      const body = bits.join(" ");
+      if (step.if) {
+        return `  ${index + 1}. If ${guardLabel(step.if)}, ${body}`;
+      }
+      if (step.unless) {
+        return `  ${index + 1}. Unless ${guardLabel(step.unless)}, ${body}`;
+      }
+      return `  ${index + 1}. ${body}`;
     })
     .join("\n");
   const expects = prompt.what.expects

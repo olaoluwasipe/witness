@@ -343,6 +343,7 @@ export function CaseForm({
                   </span>
                 </div>
               )}
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
               <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-4">
                 <select
                   disabled={disabled}
@@ -416,6 +417,38 @@ export function CaseForm({
                   )}
                 </div>
               </div>
+              <div className="grid gap-2 sm:grid-cols-[8rem_1fr]">
+                <select
+                  disabled={disabled}
+                  value={stepGuardMode(step)}
+                  onChange={(event) => {
+                    const steps = [...prompt.what.steps];
+                    steps[index] = setStepGuard(
+                      step,
+                      event.target.value as "none" | "if" | "unless",
+                      stepGuardText(step),
+                    );
+                    update({ ...prompt, what: { ...prompt.what, steps } });
+                  }}
+                  className={inputClass}
+                >
+                  <option value="none">always</option>
+                  <option value="if">if visible</option>
+                  <option value="unless">unless visible</option>
+                </select>
+                <input
+                  disabled={disabled || stepGuardMode(step) === "none"}
+                  value={stepGuardText(step)}
+                  onChange={(event) => {
+                    const steps = [...prompt.what.steps];
+                    steps[index] = setStepGuard(step, stepGuardMode(step), event.target.value);
+                    update({ ...prompt, what: { ...prompt.what, steps } });
+                  }}
+                  placeholder="Accept cookies"
+                  className={inputClass}
+                />
+              </div>
+              </div>
             </div>
           ))}
         </div>
@@ -464,6 +497,57 @@ export function CaseForm({
       )}
     </form>
   );
+}
+
+function stepGuardMode(step: CasePrompt["what"]["steps"][number]): "none" | "if" | "unless" {
+  if (step.if) {
+    return "if";
+  }
+  if (step.unless) {
+    return "unless";
+  }
+  return "none";
+}
+
+function stepGuardText(step: CasePrompt["what"]["steps"][number]): string {
+  const guard = step.if ?? step.unless;
+  if (!guard) {
+    return "";
+  }
+  if (guard.kind === "visible_text") {
+    return guard.texts.join(", ");
+  }
+  return `${guard.target} is ${guard.value}`;
+}
+
+function setStepGuard(
+  step: CasePrompt["what"]["steps"][number],
+  mode: "none" | "if" | "unless",
+  text: string,
+): CasePrompt["what"]["steps"][number] {
+  const next = { ...step };
+  delete next.if;
+  delete next.unless;
+  const trimmed = text.trim();
+  if (mode === "none") {
+    return next;
+  }
+  const guard = trimmed.includes(" is ")
+    ? (() => {
+        const parts = trimmed.split(/\s+is\s+/);
+        return {
+          kind: "field_or_text" as const,
+          target: parts[0] ?? trimmed,
+          value: parts.slice(1).join(" is "),
+        };
+      })()
+    : { kind: "visible_text" as const, texts: [trimmed] };
+  if (mode === "if") {
+    next.if = guard;
+  } else {
+    next.unless = guard;
+  }
+  return next;
 }
 
 function Field({

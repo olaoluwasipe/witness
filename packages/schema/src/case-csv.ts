@@ -2,6 +2,7 @@ import {
   casePromptSchema,
   type CasePrompt,
 } from "./case-prompt";
+import { splitGuardPrefix, type StepGuard } from "./case-spec";
 
 const INTENTS = [
   "navigate",
@@ -218,7 +219,13 @@ function rowToPrompt(row: CsvCaseRow): CasePrompt {
     throw new Error("title is required");
   }
 
-  const steps = splitList(row.steps).map(parseStep);
+  const steps: CasePrompt["what"]["steps"] = [];
+  let previousIf: StepGuard | undefined;
+  for (const raw of splitList(row.steps)) {
+    const parsed = parseStep(raw, previousIf);
+    steps.push(parsed.step);
+    previousIf = parsed.lastIf;
+  }
   const route =
     row.route ||
     steps.find((step) => step.intent === "navigate")?.route ||
@@ -253,23 +260,31 @@ function splitList(value: string): string[] {
     .filter(Boolean);
 }
 
-function parseStep(raw: string): CasePrompt["what"]["steps"][number] {
+function parseStep(
+  raw: string,
+  previousIf?: StepGuard,
+): { step: CasePrompt["what"]["steps"][number]; lastIf?: StepGuard } {
+  const split = splitGuardPrefix(raw, previousIf);
   const intent = INTENTS.find((item) =>
-    raw.toLowerCase().startsWith(item),
+    split.body.toLowerCase().startsWith(item),
   );
   if (!intent) {
     throw new Error(
       `Unknown step "${raw}". Start with navigate, click, choose, set, submit, wait, or assert.`,
     );
   }
-  const rest = raw.slice(intent.length).trim();
+  const rest = split.body.slice(intent.length).trim();
+  const guards = {
+    ...(split.if ? { if: split.if } : {}),
+    ...(split.unless ? { unless: split.unless } : {}),
+  };
   if (intent === "navigate") {
-    return { intent, route: rest || undefined };
+    return { step: { intent, route: rest || undefined, ...guards }, lastIf: split.lastIf };
   }
   if (intent === "set" || intent === "choose") {
-    return { intent, ...splitTargetValue(rest) };
+    return { step: { intent, ...splitTargetValue(rest), ...guards }, lastIf: split.lastIf };
   }
-  return { intent, target: rest || undefined };
+  return { step: { intent, target: rest || undefined, ...guards }, lastIf: split.lastIf };
 }
 
 function splitTargetValue(rest: string): { target?: string; value?: string } {

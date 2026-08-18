@@ -29,6 +29,7 @@ export const traceActionSchema = z.object({
   value: z.string().nullable(),
   screenshot: z.string().nullable(),
   ok: z.boolean(),
+  skipped: z.boolean().optional().default(false),
   error: z.string().nullable(),
 });
 

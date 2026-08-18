@@ -85,6 +85,9 @@ function statusTone(status: string) {
   if (status === "running" || status === "queued") {
     return "text-amber-300";
   }
+  if (status === "skipped" || status === "skip") {
+    return "text-zinc-500";
+  }
   return "text-zinc-500";
 }
 
@@ -535,8 +538,10 @@ export function Workbench({ productId }: { productId: string }) {
                               }
                               depth={2}
                               label={`${step.actionType}  ${stepLabel(step)}`}
-                              meta={step.ok ? "ok" : "fail"}
-                              metaClass={statusTone(step.ok ? "ok" : "fail")}
+                              meta={step.error === "skipped" ? "skip" : step.ok ? "ok" : "fail"}
+                              metaClass={statusTone(
+                                step.error === "skipped" ? "skip" : step.ok ? "ok" : "fail",
+                              )}
                               onClick={() => {
                                 setSelection({
                                   kind: "step",
