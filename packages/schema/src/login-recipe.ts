@@ -6,6 +6,9 @@ export const loginRecipeSchema = z.discriminatedUnion("kind", [
     loginUrl: z.string().min(1, "Login URL is required"),
     username: z.string().min(1, "Username is required"),
     password: z.string().min(1, "Password is required"),
+    usernameSelector: z.string().optional(),
+    passwordSelector: z.string().optional(),
+    submitSelector: z.string().optional(),
     successSelector: z.string().optional(),
     storageStateKey: z.string().optional(),
   }),
@@ -35,6 +38,9 @@ export const loginRecipeWriteSchema = z.discriminatedUnion("kind", [
     loginUrl: z.string().min(1, "Login URL is required"),
     username: z.string().min(1, "Username is required"),
     password: z.string().optional(),
+    usernameSelector: z.string().optional(),
+    passwordSelector: z.string().optional(),
+    submitSelector: z.string().optional(),
     successSelector: z.string().optional(),
     storageStateKey: z.string().optional(),
   }),
@@ -65,6 +71,9 @@ export type RedactedLoginRecipe = {
   loginUrl?: string;
   username?: string;
   hasPassword: boolean;
+  usernameSelector?: string;
+  passwordSelector?: string;
+  submitSelector?: string;
   successSelector?: string;
   storageStateKey?: string;
   storageStateReady: boolean;
@@ -113,6 +122,9 @@ export function redactLoginRecipe(value: unknown): RedactedLoginRecipe | null {
       loginUrl: recipe.loginUrl,
       username: recipe.username,
       hasPassword: Boolean(recipe.password),
+      usernameSelector: recipe.usernameSelector,
+      passwordSelector: recipe.passwordSelector,
+      submitSelector: recipe.submitSelector,
       successSelector: recipe.successSelector,
       storageStateKey: recipe.storageStateKey,
       storageStateReady: Boolean(recipe.storageStateKey),
@@ -157,12 +169,20 @@ export function mergeLoginRecipe(existing: unknown, incoming: unknown): LoginRec
     previousCredentials.username !== parsed.username ||
     Boolean(parsed.password && parsed.password !== previousCredentials.password);
 
+  const usernameSelector = parsed.usernameSelector?.trim() || undefined;
+  const passwordSelector = parsed.passwordSelector?.trim() || undefined;
+  const submitSelector = parsed.submitSelector?.trim() || undefined;
+  const successSelector = parsed.successSelector?.trim() || undefined;
+
   return {
     kind: "credentials",
     loginUrl: parsed.loginUrl,
     username: parsed.username,
     password,
-    ...(parsed.successSelector ? { successSelector: parsed.successSelector } : {}),
+    ...(usernameSelector ? { usernameSelector } : {}),
+    ...(passwordSelector ? { passwordSelector } : {}),
+    ...(submitSelector ? { submitSelector } : {}),
+    ...(successSelector ? { successSelector } : {}),
     ...(!credentialsChanged && (parsed.storageStateKey || previousCredentials?.storageStateKey)
       ? { storageStateKey: parsed.storageStateKey ?? previousCredentials?.storageStateKey }
       : {}),

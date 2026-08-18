@@ -16,6 +16,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Login field targets** — optional username, password, and submit selectors on product Login so Sign in vs Login vs `#email` hit the right controls.
 - **Stop a run** — Stop in the header cancels a queued or running case.
 - **Clear login** — the Login popover can wipe saved credentials and the stored session.
 - **Use saved login** — a per-case checkbox skips the product session without clearing credentials.

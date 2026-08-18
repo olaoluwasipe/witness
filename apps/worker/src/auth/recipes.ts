@@ -11,9 +11,33 @@ import { resolveTargetUrl } from "../urls.js";
 
 export type { LoginRecipe };
 
-const USERNAME_LABELS = ["Email", "Username", "User name", "email", "username", "user"];
-const PASSWORD_LABELS = ["Password", "password"];
-const SUBMIT_LABELS = ["Sign in", "Log in", "Login", "Sign In", "Submit"];
+const USERNAME_LABELS = [
+  "Email",
+  "Username",
+  "User name",
+  "Email address",
+  "E-mail",
+  "User ID",
+  "Userid",
+  "Login",
+  "email",
+  "username",
+  "user",
+];
+const PASSWORD_LABELS = ["Password", "password", "Passcode", "Current password"];
+const SUBMIT_LABELS = [
+  "Sign in",
+  "Sign In",
+  "Signin",
+  "Sign-In",
+  "Log in",
+  "Log In",
+  "Login",
+  "Log-in",
+  "Submit",
+  "Continue",
+  "Next",
+];
 
 export async function loadStorageState(
   recipe: LoginRecipe | null,
@@ -127,9 +151,23 @@ async function loginWithCredentials(
   const showCursor = Boolean(target.showCursor);
   const loginUrl = resolveTargetUrl(target.baseUrl, recipe.loginUrl);
   await page.goto(loginUrl, { waitUntil: "load" });
-  await fillFirstMatch(page, USERNAME_LABELS, recipe.username, target.selectorPreference, showCursor);
-  await fillFirstMatch(page, PASSWORD_LABELS, recipe.password, target.selectorPreference, showCursor);
-  await submitLogin(page, target.selectorPreference, showCursor);
+  await fillFirstMatch(
+    page,
+    recipe.usernameSelector ? [recipe.usernameSelector] : USERNAME_LABELS,
+    recipe.username,
+    target.selectorPreference,
+    showCursor,
+    "textbox",
+  );
+  await fillFirstMatch(
+    page,
+    recipe.passwordSelector ? [recipe.passwordSelector] : PASSWORD_LABELS,
+    recipe.password,
+    target.selectorPreference,
+    showCursor,
+    "textbox",
+  );
+  await submitLogin(page, target.selectorPreference, showCursor, recipe.submitSelector);
 
   if (recipe.successSelector) {
     await page.locator(recipe.successSelector).first().waitFor({ state: "visible", timeout: 15_000 });
@@ -153,11 +191,12 @@ async function fillFirstMatch(
   value: string,
   preference: string[],
   showCursor: boolean,
+  kind: "textbox" | "any" = "textbox",
 ) {
   const errors: string[] = [];
   for (const label of labels) {
     try {
-      const found = await resolveLocator(page, label, preference, "fill");
+      const found = await resolveLocator(page, label, preference, "fill", kind);
       await fillLocator(page, found.locator, value, showCursor);
       return;
     } catch (error) {
@@ -167,15 +206,25 @@ async function fillFirstMatch(
   throw new Error(`Could not find a login field (${labels.join(", ")})`);
 }
 
-async function submitLogin(page: Page, preference: string[], showCursor: boolean) {
-  for (const label of SUBMIT_LABELS) {
+async function submitLogin(
+  page: Page,
+  preference: string[],
+  showCursor: boolean,
+  submitSelector?: string,
+) {
+  const labels = submitSelector?.trim() ? [submitSelector.trim()] : SUBMIT_LABELS;
+  for (const label of labels) {
     try {
-      const found = await resolveLocator(page, label, preference, "click");
+      const found = await resolveLocator(page, label, preference, "click", "button");
       await clickLocator(page, found.locator, showCursor);
       return;
     } catch {
       /* try the next label */
     }
+  }
+
+  if (submitSelector?.trim()) {
+    throw new Error(`Could not find the sign-in button (${submitSelector})`);
   }
 
   const submit = page.locator('button[type="submit"], input[type="submit"]').first();

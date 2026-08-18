@@ -1305,6 +1305,9 @@ function LoginPanel({
   const [username, setUsername] = useState(recipe?.username ?? "");
   const [password, setPassword] = useState("");
   const [successSelector, setSuccessSelector] = useState(recipe?.successSelector ?? "");
+  const [usernameSelector, setUsernameSelector] = useState(recipe?.usernameSelector ?? "");
+  const [passwordSelector, setPasswordSelector] = useState(recipe?.passwordSelector ?? "");
+  const [submitSelector, setSubmitSelector] = useState(recipe?.submitSelector ?? "");
   const status = loginStatus(recipe);
 
   useEffect(() => {
@@ -1312,7 +1315,18 @@ function LoginPanel({
     setUsername(recipe?.username ?? "");
     setPassword("");
     setSuccessSelector(recipe?.successSelector ?? "");
-  }, [product.id, recipe?.loginUrl, recipe?.username, recipe?.successSelector]);
+    setUsernameSelector(recipe?.usernameSelector ?? "");
+    setPasswordSelector(recipe?.passwordSelector ?? "");
+    setSubmitSelector(recipe?.submitSelector ?? "");
+  }, [
+    product.id,
+    recipe?.loginUrl,
+    recipe?.username,
+    recipe?.successSelector,
+    recipe?.usernameSelector,
+    recipe?.passwordSelector,
+    recipe?.submitSelector,
+  ]);
 
   async function saveLogin() {
     setSaving(true);
@@ -1327,6 +1341,9 @@ function LoginPanel({
             loginUrl,
             username,
             ...(password ? { password } : {}),
+            ...(usernameSelector.trim() ? { usernameSelector: usernameSelector.trim() } : {}),
+            ...(passwordSelector.trim() ? { passwordSelector: passwordSelector.trim() } : {}),
+            ...(submitSelector.trim() ? { submitSelector: submitSelector.trim() } : {}),
             ...(successSelector.trim() ? { successSelector: successSelector.trim() } : {}),
           },
         }),
@@ -1367,6 +1384,9 @@ function LoginPanel({
       setUsername("");
       setPassword("");
       setSuccessSelector("");
+      setUsernameSelector("");
+      setPasswordSelector("");
+      setSubmitSelector("");
       setOpen(false);
     } catch (err: unknown) {
       onError(err instanceof Error ? err.message : "Could not clear login");
@@ -1388,7 +1408,7 @@ function LoginPanel({
       </button>
       {open ? (
         <form
-          className="absolute right-0 z-20 mt-2 w-80 rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
+          className="absolute right-0 z-20 mt-2 w-96 rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
           onSubmit={(event) => {
             event.preventDefault();
             void saveLogin();
@@ -1418,6 +1438,15 @@ function LoginPanel({
             />
           </label>
           <label className="mb-2 flex flex-col gap-1">
+            <span className="text-[11px] text-zinc-500">Username field (optional)</span>
+            <input
+              value={usernameSelector}
+              onChange={(event) => setUsernameSelector(event.target.value)}
+              placeholder="Email, #email, [name=email]"
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            />
+          </label>
+          <label className="mb-2 flex flex-col gap-1">
             <span className="text-[11px] text-zinc-500">Password</span>
             <input
               type="password"
@@ -1425,6 +1454,24 @@ function LoginPanel({
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder={recipe?.hasPassword ? "Leave blank to keep current" : "Password"}
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            />
+          </label>
+          <label className="mb-2 flex flex-col gap-1">
+            <span className="text-[11px] text-zinc-500">Password field (optional)</span>
+            <input
+              value={passwordSelector}
+              onChange={(event) => setPasswordSelector(event.target.value)}
+              placeholder="Password, #password"
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            />
+          </label>
+          <label className="mb-2 flex flex-col gap-1">
+            <span className="text-[11px] text-zinc-500">Sign-in button (optional)</span>
+            <input
+              value={submitSelector}
+              onChange={(event) => setSubmitSelector(event.target.value)}
+              placeholder="Sign in, Login, #submit"
               className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
             />
           </label>
