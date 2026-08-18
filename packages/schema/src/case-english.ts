@@ -1,5 +1,5 @@
 import { casePromptSchema, type CasePrompt } from "./case-prompt";
-import { splitGuardPrefix, type StepGuard } from "./case-spec";
+import { splitGuardPrefix, isOpenConditional, type StepGuard } from "./case-spec";
 
 const INTENT_VERBS: Array<{
   verb: string;
@@ -170,9 +170,16 @@ function extractSections(text: string) {
       continue;
     }
 
-    if (mode === "steps" && isListItem(trimmed)) {
-      stepLines.push(stripListPrefix(trimmed));
-      continue;
+    if (mode === "steps") {
+      const last = stepLines.at(-1);
+      if (last && isOpenConditional(last)) {
+        stepLines[stepLines.length - 1] = `${last} ${stripListPrefix(trimmed)}`;
+        continue;
+      }
+      if (isListItem(trimmed) || isStepStart(trimmed)) {
+        stepLines.push(stripListPrefix(trimmed));
+        continue;
+      }
     }
     if (mode === "expects" && isListItem(trimmed)) {
       expectLines.push(stripListPrefix(trimmed));
@@ -357,6 +364,16 @@ function parseEnglishExpects(items: string[]): CasePrompt["what"]["expects"] {
     expects.push({ kind: "no_js_errors" });
   }
   return expects;
+}
+
+function isStepStart(line: string) {
+  const lower = stripListPrefix(line).toLowerCase();
+  if (/^(if|unless|otherwise|else|or else)\b/.test(lower)) {
+    return true;
+  }
+  return INTENT_VERBS.some(
+    (item) => lower === item.verb || lower.startsWith(`${item.verb} `),
+  );
 }
 
 function looksLikeExpect(line: string) {

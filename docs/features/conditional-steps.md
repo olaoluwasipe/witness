@@ -15,9 +15,13 @@ In the case form, set a step to **if visible** or **unless visible** and the tex
 Or paste English:
 
 ```
-If Accept cookies is visible, click Accept cookies
-Otherwise click Continue
+If Accept cookies is visible
+click Accept cookies
+Otherwise
+click Continue
 ```
+
+Comma/`then` on one line still works. Spaces and line breaks in the condition are fine.
 
 Then **Turn into steps**, save, and run. The sidebar marks unused branches as `skip`.
 

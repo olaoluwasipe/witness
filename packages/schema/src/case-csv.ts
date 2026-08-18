@@ -2,7 +2,7 @@ import {
   casePromptSchema,
   type CasePrompt,
 } from "./case-prompt";
-import { splitGuardPrefix, type StepGuard } from "./case-spec";
+import { splitGuardPrefix, isOpenConditional, type StepGuard } from "./case-spec";
 
 const INTENTS = [
   "navigate",
@@ -221,7 +221,16 @@ function rowToPrompt(row: CsvCaseRow): CasePrompt {
 
   const steps: CasePrompt["what"]["steps"] = [];
   let previousIf: StepGuard | undefined;
+  const merged: string[] = [];
   for (const raw of splitList(row.steps)) {
+    const last = merged.at(-1);
+    if (last && isOpenConditional(last)) {
+      merged[merged.length - 1] = `${last} ${raw}`;
+    } else {
+      merged.push(raw);
+    }
+  }
+  for (const raw of merged) {
     const parsed = parseStep(raw, previousIf);
     steps.push(parsed.step);
     previousIf = parsed.lastIf;

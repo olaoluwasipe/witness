@@ -71,8 +71,47 @@ export function activeGuard(guard?: StepGuard): StepGuard | undefined {
   return guard;
 }
 
+export function collapseSpace(value: string) {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+const ACTION_VERB =
+  /(?:^|\s)((?:go to|navigate|open|goto|choose|select|pick|set|fill|type|enter|submit|save|click|press|wait|assert))\b/i;
+
+function splitAtAction(text: string): { before: string; body: string } | null {
+  const match = ACTION_VERB.exec(text);
+  if (!match || match.index === undefined || match.index === 0) {
+    return null;
+  }
+  return {
+    before: text.slice(0, match.index).trim(),
+    body: text.slice(match.index).trim(),
+  };
+}
+
+function splitConditionAndAction(rest: string): { guard: string; body: string } | null {
+  const marked = rest.match(/^(.+?)\s*(?:,|:|then)\s+(.+)$/i);
+  if (marked?.[1] && marked[2]) {
+    return { guard: marked[1].trim(), body: marked[2].trim() };
+  }
+  const atAction = splitAtAction(rest);
+  if (atAction?.before) {
+    return { guard: atAction.before, body: atAction.body };
+  }
+  return null;
+}
+
+export function isOpenConditional(line: string): boolean {
+  const cleaned = collapseSpace(line).replace(/^\d+[.)]\s+/, "").replace(/^[-*]\s+/, "");
+  if (!/^(if|unless|otherwise|else|or else)\b/i.test(cleaned)) {
+    return false;
+  }
+  const split = splitGuardPrefix(cleaned);
+  return /^(if|unless|otherwise|else|or else)\b/i.test(split.body);
+}
+
 export function parseGuardPhrase(phrase: string): StepGuard {
-  const cleaned = phrase
+  const cleaned = collapseSpace(phrase)
     .replace(/\s+is\s+(visible|shown|present)$/i, "")
     .replace(/\s+exists$/i, "")
     .replace(/^(?:text|the text)\s+/i, "")
@@ -103,30 +142,45 @@ export function splitGuardPrefix(
   unless?: StepGuard;
   lastIf?: StepGuard;
 } {
-  const cleaned = raw.replace(/^\d+[.)]\s+/, "").replace(/^[-*]\s+/, "").trim();
+  const cleaned = collapseSpace(raw).replace(/^\d+[.)]\s+/, "").replace(/^[-*]\s+/, "");
 
-  const otherwise = cleaned.match(/^(?:otherwise|else|or else)\s*,?\s+(.+)$/i);
-  if (otherwise?.[1]) {
+  const otherwise = cleaned.match(/^(?:otherwise|else|or else)\s*,?\s*(.*)$/i);
+  if (otherwise && /^(?:otherwise|else|or else)\b/i.test(cleaned)) {
+    const rest = otherwise[1]?.trim() ?? "";
+    if (!rest) {
+      return { body: cleaned, lastIf: previousIf };
+    }
     if (!previousIf) {
       throw new Error(`"${raw}" uses Otherwise but no previous If step`);
     }
-    return { body: otherwise[1], unless: previousIf, lastIf: previousIf };
+    return { body: rest, unless: previousIf, lastIf: previousIf };
   }
 
-  const ifThen = cleaned.match(/^if\s+(.+?)\s*(?:,|then)\s+(.+)$/i);
-  if (ifThen?.[1] && ifThen[2]) {
-    const guard = parseGuardPhrase(ifThen[1]);
-    return { body: ifThen[2], if: guard, lastIf: guard };
+  if (/^if\s+/i.test(cleaned)) {
+    const rest = cleaned.replace(/^if\s+/i, "").trim();
+    const split = splitConditionAndAction(rest);
+    if (split) {
+      const guard = parseGuardPhrase(split.guard);
+      return { body: split.body, if: guard, lastIf: guard };
+    }
+    return { body: cleaned, lastIf: previousIf };
   }
 
-  const unlessThen = cleaned.match(/^unless\s+(.+?)\s*(?:,|then)\s+(.+)$/i);
-  if (unlessThen?.[1] && unlessThen[2]) {
-    const guard = parseGuardPhrase(unlessThen[1]);
-    return { body: unlessThen[2], unless: guard, lastIf: previousIf };
+  if (/^unless\s+/i.test(cleaned)) {
+    const rest = cleaned.replace(/^unless\s+/i, "").trim();
+    const split = splitConditionAndAction(rest);
+    if (split) {
+      return {
+        body: split.body,
+        unless: parseGuardPhrase(split.guard),
+        lastIf: previousIf,
+      };
+    }
+    return { body: cleaned, lastIf: previousIf };
   }
 
   const suffixUnless = cleaned.match(/^(.+?)\s+unless\s+(.+)$/i);
-  if (suffixUnless?.[1] && suffixUnless[2]) {
+  if (suffixUnless?.[1] && suffixUnless[2] && !/^(if|unless)\b/i.test(suffixUnless[1])) {
     return {
       body: suffixUnless[1],
       unless: parseGuardPhrase(suffixUnless[2]),
@@ -135,7 +189,7 @@ export function splitGuardPrefix(
   }
 
   const suffixIf = cleaned.match(/^(.+?)\s+if\s+(.+)$/i);
-  if (suffixIf?.[1] && suffixIf[2]) {
+  if (suffixIf?.[1] && suffixIf[2] && !/^(if|unless)\b/i.test(suffixIf[1])) {
     const guard = parseGuardPhrase(suffixIf[2]);
     return { body: suffixIf[1], if: guard, lastIf: guard };
   }

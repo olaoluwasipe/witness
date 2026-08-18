@@ -8,6 +8,7 @@ import {
   isAnonymousPersona,
   parseLoginRecipe,
   activeGuard,
+  collapseSpace,
   traceSchema,
   type CaseSpec,
   type StepGuard,
@@ -427,7 +428,8 @@ async function shouldRunStep(
 async function guardMatches(page: Page, guard: StepGuard, _target: TargetConfig): Promise<boolean> {
   if (guard.kind === "visible_text") {
     for (const text of guard.texts) {
-      const locator = page.getByText(text, { exact: false }).first();
+      const needle = collapseSpace(text);
+      const locator = page.getByText(needle, { exact: false }).first();
       const visible = await locator.isVisible().catch(() => false);
       if (visible) {
         continue;

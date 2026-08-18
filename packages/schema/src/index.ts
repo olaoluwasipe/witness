@@ -1,5 +1,7 @@
 export {
   activeGuard,
+  collapseSpace,
+  isOpenConditional,
   caseSpecSchema,
   guardLabel,
   parseGuardPhrase,

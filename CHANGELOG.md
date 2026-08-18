@@ -4,6 +4,10 @@ All notable changes to WitnessAI are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Conditional steps** — If/Otherwise can wrap across lines and include spaces; the guard field accepts returns (collapsed to a single phrase when matching).
+
 ### Added
 
 - **Conditional steps** — `if` / `unless` guards skip a step when text is missing (or present). Otherwise is the opposite guard on the next step.

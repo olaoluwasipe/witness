@@ -436,7 +436,7 @@ export function CaseForm({
                   <option value="if">if visible</option>
                   <option value="unless">unless visible</option>
                 </select>
-                <input
+                <textarea
                   disabled={disabled || stepGuardMode(step) === "none"}
                   value={stepGuardText(step)}
                   onChange={(event) => {
@@ -444,7 +444,9 @@ export function CaseForm({
                     steps[index] = setStepGuard(step, stepGuardMode(step), event.target.value);
                     update({ ...prompt, what: { ...prompt.what, steps } });
                   }}
-                  placeholder="Accept cookies"
+                  onKeyDown={(event) => event.stopPropagation()}
+                  rows={2}
+                  placeholder={"Accept cookies"}
                   className={inputClass}
                 />
               </div>
@@ -528,20 +530,20 @@ function setStepGuard(
   const next = { ...step };
   delete next.if;
   delete next.unless;
-  const trimmed = text.trim();
   if (mode === "none") {
     return next;
   }
-  const guard = trimmed.includes(" is ")
+  const value = text.replace(/[\r\n]+/g, " ");
+  const guard = /\s+is\s+/.test(value.trim())
     ? (() => {
-        const parts = trimmed.split(/\s+is\s+/);
+        const parts = value.split(/\s+is\s+/);
         return {
           kind: "field_or_text" as const,
-          target: parts[0] ?? trimmed,
+          target: parts[0] ?? value,
           value: parts.slice(1).join(" is "),
         };
       })()
-    : { kind: "visible_text" as const, texts: [trimmed] };
+    : { kind: "visible_text" as const, texts: [value] };
   if (mode === "if") {
     next.if = guard;
   } else {
