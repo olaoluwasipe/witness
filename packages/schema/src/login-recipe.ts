@@ -89,6 +89,19 @@ export function isAnonymousPersona(persona?: string | null): boolean {
   return value === "" || value === "anonymous" || value === "anonymous visitor";
 }
 
+export function shouldUseSavedLogin(setup?: {
+  persona?: string | null;
+  useSavedLogin?: boolean;
+} | null): boolean {
+  if (setup?.useSavedLogin === false) {
+    return false;
+  }
+  if (setup?.useSavedLogin === true) {
+    return true;
+  }
+  return !isAnonymousPersona(setup?.persona);
+}
+
 export function redactLoginRecipe(value: unknown): RedactedLoginRecipe | null {
   const recipe = parseLoginRecipe(value);
   if (!recipe) {

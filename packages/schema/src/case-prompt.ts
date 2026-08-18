@@ -52,6 +52,7 @@ export const casePromptSchema = z.object({
     persona: z.string().optional(),
     timing: z.string().optional(),
     fixtures: z.array(caseFixtureSchema).default([]),
+    useSavedLogin: z.boolean().optional(),
   }),
   what: z.object({
     title: z.string().min(1, "What needs a title"),
@@ -85,6 +86,9 @@ export function compilePromptToSpec(prompt: CasePrompt): CaseSpec {
     setup: {
       persona: prompt.when.persona,
       fixtures: prompt.when.fixtures,
+      ...(prompt.when.useSavedLogin === undefined
+        ? {}
+        : { useSavedLogin: prompt.when.useSavedLogin }),
     },
     steps: withEntry,
     expects: prompt.what.expects,
@@ -140,6 +144,9 @@ export function specToPrompt(spec: CaseSpec): CasePrompt {
     when: {
       persona: spec.setup?.persona,
       fixtures: spec.setup?.fixtures ?? [],
+      ...(spec.setup?.useSavedLogin === undefined
+        ? {}
+        : { useSavedLogin: spec.setup.useSavedLogin }),
     },
     what: {
       title: spec.title,

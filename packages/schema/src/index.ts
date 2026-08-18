@@ -56,9 +56,10 @@ export {
   type ArtifactKind,
 } from "./run";
 export { RUNS_QUEUE, type RunJobData, type RunJobKind } from "./queue";
-export { screencastChannel, screencastLatestKey } from "./screencast";
+export { screencastChannel, screencastLatestKey, runCancelKey } from "./screencast";
 export {
   isAnonymousPersona,
+  shouldUseSavedLogin,
   isEmptyLoginRecipe,
   loginRecipeSchema,
   loginRecipeWriteSchema,

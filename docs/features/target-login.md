@@ -4,7 +4,7 @@
 
 Lets you save UI login credentials on a product. The Playwright worker signs in once, stores `storageState` in MinIO, and reuses that session on later runs. A dead session falls back to credentials and refreshes the snapshot.
 
-Anonymous / empty personas (including the hello fixture) skip login.
+Each case has **Use saved login**. Off skips the product session. Empty / anonymous personas still skip unless you check the box. **Clear login** in the Login popover removes credentials and the saved session.
 
 ## Who uses it
 
@@ -15,8 +15,9 @@ Anyone running cases against a real web app that requires sign-in.
 1. Open a product workbench.
 2. Use **Login** in the header: login URL, username, password, optional success selector.
 3. Save. Status should read **Credentials saved**.
-4. Set the case persona to something other than anonymous (for example `logged-in admin`).
+4. On the case, check **Use saved login** (or set persona to something other than anonymous).
 5. Run the case. After a successful login, status becomes **Session saved**.
+6. **Clear login** wipes credentials and the stored session.
 
 APIs never return the raw password.
 

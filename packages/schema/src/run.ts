@@ -6,6 +6,7 @@ export const runStatusSchema = z.enum([
   "passed",
   "failed",
   "error",
+  "cancelled",
 ]);
 
 export const artifactKindSchema = z.enum([

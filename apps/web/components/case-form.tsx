@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, TARGET_KINDS, type TargetKind } from "@witnessai/schema";
+import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, TARGET_KINDS, type TargetKind, shouldUseSavedLogin } from "@witnessai/schema";
 
 const INTENTS = ["navigate", "click", "choose", "set", "submit", "wait", "assert"] as const;
 
@@ -209,6 +209,20 @@ export function CaseForm({
             />
           </Field>
         </div>
+        <label className="flex items-center gap-2 text-xs text-zinc-400">
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={shouldUseSavedLogin(prompt.when)}
+            onChange={(event) =>
+              update({
+                ...prompt,
+                when: { ...prompt.when, useSavedLogin: event.target.checked },
+              })
+            }
+          />
+          Use saved login
+        </label>
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <span className="text-xs text-zinc-500">Fixtures</span>

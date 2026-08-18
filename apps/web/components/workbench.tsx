@@ -103,7 +103,7 @@ function statusTone(status: string) {
   if (status === "running" || status === "queued") {
     return "text-amber-300";
   }
-  if (status === "skipped" || status === "skip" || status === "no") {
+  if (status === "skipped" || status === "skip" || status === "no" || status === "cancelled") {
     return "text-zinc-500";
   }
   return "text-zinc-500";
@@ -382,7 +382,7 @@ export function Workbench({ productId }: { productId: string }) {
   }, [selection, poll]);
 
   useEffect(() => {
-    if (!run || ["passed", "failed", "error"].includes(run.status)) {
+    if (!run || ["passed", "failed", "error", "cancelled"].includes(run.status)) {
       return;
     }
     const timer = window.setInterval(() => {
@@ -522,6 +522,23 @@ export function Workbench({ productId }: { productId: string }) {
     }
   }
 
+  async function stopRun() {
+    if (!run) {
+      return;
+    }
+    setError(null);
+    try {
+      const response = await fetch(`/api/runs/${run.id}/cancel`, { method: "POST" });
+      const data = (await response.json()) as { status?: string; error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not stop the run");
+      }
+      await poll(run.id);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not stop the run");
+    }
+  }
+
   async function runCase(testCase: ProductCase) {
     setBusy(true);
     setError(null);
@@ -595,14 +612,24 @@ export function Workbench({ productId }: { productId: string }) {
               >
                 Delete
               </button>
-              <button
-                type="button"
-                disabled={busy || running}
-                onClick={() => void runCase(selectedCase)}
-                className="rounded-md bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-900 disabled:opacity-40"
-              >
-                {busy || running ? "Running…" : "Run case"}
-              </button>
+              {running ? (
+                <button
+                  type="button"
+                  onClick={() => void stopRun()}
+                  className="rounded-md bg-red-300 px-3 py-1 text-xs font-medium text-zinc-950"
+                >
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void runCase(selectedCase)}
+                  className="rounded-md bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-900 disabled:opacity-40"
+                >
+                  {busy ? "Starting…" : "Run case"}
+                </button>
+              )}
             </>
           ) : null}
         </div>
@@ -1318,6 +1345,36 @@ function LoginPanel({
     }
   }
 
+  async function clearLogin() {
+    const confirmed = window.confirm("Clear saved login and session for this product?");
+    if (!confirmed) {
+      return;
+    }
+    setSaving(true);
+    onError(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ loginRecipe: {} }),
+      });
+      const data = (await response.json()) as Product & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not clear login");
+      }
+      onSaved(data);
+      setLoginUrl("/login");
+      setUsername("");
+      setPassword("");
+      setSuccessSelector("");
+      setOpen(false);
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : "Could not clear login");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <div className="relative">
       <button
@@ -1380,21 +1437,35 @@ function LoginPanel({
               className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
             />
           </label>
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
-              onClick={() => setOpen(false)}
-            >
-              Close
-            </button>
-            <button
-              type="submit"
-              disabled={saving}
-              className="rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-900 disabled:opacity-40"
-            >
-              {saving ? "Saving…" : "Save login"}
-            </button>
+          <div className="flex justify-between gap-2">
+            {recipe ? (
+              <button
+                type="button"
+                disabled={saving}
+                className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-red-300 disabled:opacity-40"
+                onClick={() => void clearLogin()}
+              >
+                Clear login
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+                onClick={() => setOpen(false)}
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-900 disabled:opacity-40"
+              >
+                {saving ? "Saving…" : "Save login"}
+              </button>
+            </div>
           </div>
         </form>
       ) : null}

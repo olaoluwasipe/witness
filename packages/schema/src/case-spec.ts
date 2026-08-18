@@ -132,6 +132,7 @@ export const caseSpecSchema = z.object({
     .object({
       persona: z.string().optional(),
       fixtures: z.array(caseFixtureSchema).default([]),
+      useSavedLogin: z.boolean().optional(),
     })
     .optional(),
   steps: z.array(caseSpecStepSchema),

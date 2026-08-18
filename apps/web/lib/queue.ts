@@ -13,7 +13,7 @@ async function enqueueRun(runId: string, kind: RunJobKind) {
     await queue.add(
       kind === "hello" ? "run:hello" : "run:spec",
       { runId, kind },
-      { removeOnComplete: 50, removeOnFail: 50 },
+      { jobId: runId, removeOnComplete: 50, removeOnFail: 50 },
     );
   } finally {
     await queue.close();
@@ -27,4 +27,26 @@ export async function enqueueSpecRun(runId: string) {
 
 export async function enqueueHelloRun(runId: string) {
   await enqueueRun(runId, "hello");
+}
+
+export async function cancelQueuedRun(runId: string) {
+  const connection = new Redis(redisUrl(), { maxRetriesPerRequest: null });
+  const queue = new Queue<RunJobData>(RUNS_QUEUE, { connection });
+  try {
+    const byId = await queue.getJob(runId);
+    const waiting = await queue.getJobs(["waiting", "delayed"]);
+    const jobs = [
+      ...(byId ? [byId] : []),
+      ...waiting.filter((job) => job.id !== runId && job.data.runId === runId),
+    ];
+    for (const job of jobs) {
+      const state = await job.getState();
+      if (state === "waiting" || state === "delayed") {
+        await job.remove();
+      }
+    }
+  } finally {
+    await queue.close();
+    await connection.quit();
+  }
 }

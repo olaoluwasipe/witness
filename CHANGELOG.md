@@ -16,6 +16,9 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Stop a run** — Stop in the header cancels a queued or running case.
+- **Clear login** — the Login popover can wipe saved credentials and the stored session.
+- **Use saved login** — a per-case checkbox skips the product session without clearing credentials.
 - **Target kind** — each step can target a textbox, button, link, checkbox, select, or text so a label like Email does not steal `id="email"`.
 - **Show cursor** — optional product toggle next to Login paints a pointer in the live browser and the run video.
 - **Duplicate case** — a copy icon on each explorer row creates a `(copy)` you can edit; runs are not copied.

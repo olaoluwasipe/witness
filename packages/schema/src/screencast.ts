@@ -5,3 +5,7 @@ export function screencastChannel(runId: string) {
 export function screencastLatestKey(runId: string) {
   return `witness:screencast:${runId}:latest`;
 }
+
+export function runCancelKey(runId: string) {
+  return `witness:run:${runId}:cancel`;
+}

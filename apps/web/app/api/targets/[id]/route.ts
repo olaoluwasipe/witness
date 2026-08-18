@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
-import { mergeLoginRecipe, redactLoginRecipe } from "@witnessai/schema";
+import { mergeLoginRecipe, parseLoginRecipe, redactLoginRecipe } from "@witnessai/schema";
 import { z, ZodError } from "zod";
 import { ensureWorkspace } from "@/lib/bootstrap";
+import { deleteObject } from "@/lib/s3";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,7 +69,16 @@ export async function PATCH(
       data.baseUrl = body.baseUrl;
     }
     if (body.loginRecipe !== undefined) {
-      data.loginRecipe = mergeLoginRecipe(existing.loginRecipe, body.loginRecipe);
+      const previous = parseLoginRecipe(existing.loginRecipe);
+      const next = mergeLoginRecipe(existing.loginRecipe, body.loginRecipe);
+      data.loginRecipe = next;
+      const previousKey =
+        previous && (previous.kind === "credentials" || previous.kind === "storageState")
+          ? previous.storageStateKey
+          : undefined;
+      if (previousKey && !("storageStateKey" in next && next.storageStateKey === previousKey)) {
+        await deleteObject(previousKey).catch(() => undefined);
+      }
     }
     if (body.showCursor !== undefined) {
       data.showCursor = body.showCursor;

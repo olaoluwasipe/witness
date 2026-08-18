@@ -5,7 +5,7 @@ import { chromium, type Browser, type BrowserContext, type Locator, type Page } 
 import { prisma } from "@witnessai/db";
 import {
   caseSpecSchema,
-  isAnonymousPersona,
+  shouldUseSavedLogin,
   parseLoginRecipe,
   activeGuard,
   collapseSpace,
@@ -27,6 +27,7 @@ import {
   persistStorageState,
   sessionLooksStale,
 } from "./auth/recipes.js";
+import { createCancelWatch, RunCancelledError } from "./cancel.js";
 import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
 import { clickLocator, fillLocator, installPointer, movePointerTo } from "./pointer.js";
 import { startScreencast } from "./screencast.js";
@@ -78,11 +79,31 @@ export async function runSpec(runId: string) {
     throw new Error(`Run ${runId} not found`);
   }
 
+  const cancel = createCancelWatch(runId);
+  if (record.status === "cancelled" || (await cancel.check())) {
+    await prisma.run.update({
+      where: { id: runId },
+      data: { status: "cancelled", finishedAt: new Date(), problemNote: "Stopped" },
+    });
+    await cancel.close();
+    return;
+  }
+
   const { spec, target } = loadSpecAndTarget(record);
-  await prisma.run.update({
-    where: { id: runId },
+  const claimed = await prisma.run.updateMany({
+    where: { id: runId, status: "queued" },
     data: { status: "running", startedAt, specSnapshot: spec },
   });
+  if (claimed.count === 0 || (await cancel.check())) {
+    if (await cancel.check()) {
+      await prisma.run.update({
+        where: { id: runId },
+        data: { status: "cancelled", finishedAt: new Date(), problemNote: "Stopped" },
+      });
+    }
+    await cancel.close();
+    return;
+  }
 
   const workDir = await mkdtemp(join(tmpdir(), "witness-spec-"));
   const videoDir = join(workDir, "video");
@@ -97,12 +118,16 @@ export async function runSpec(runId: string) {
   let page: Page | undefined;
   let closed = false;
   let stopScreencast: () => Promise<void> = async () => undefined;
+  let cancelTimer: ReturnType<typeof setInterval> | undefined;
 
   const closeBrowser = async () => {
     if (closed) {
       return;
     }
     closed = true;
+    if (cancelTimer) {
+      clearInterval(cancelTimer);
+    }
     await stopScreencast().catch(() => undefined);
     await page?.close().catch(() => undefined);
     await context?.close().catch(() => undefined);
@@ -111,7 +136,7 @@ export async function runSpec(runId: string) {
 
   try {
     const recipe = parseLoginRecipe(target.loginRecipe);
-    const shouldLogin = Boolean(recipe && target.id && !isAnonymousPersona(spec.setup?.persona));
+    const shouldLogin = Boolean(recipe && target.id && shouldUseSavedLogin(spec.setup));
     const storedState = shouldLogin ? await loadStorageState(recipe) : undefined;
     let signedInWithCredentials = false;
 
@@ -134,6 +159,13 @@ export async function runSpec(runId: string) {
       await installPointer(page);
     }
     stopScreencast = await startScreencast(page, runId);
+    cancelTimer = setInterval(() => {
+      void cancel.check().then((stopped) => {
+        if (stopped) {
+          void page?.close().catch(() => undefined);
+        }
+      });
+    }, 400);
 
     if (shouldLogin && recipe && target.id && !storedState) {
       await applyLoginRecipe(page, context, recipe, {
@@ -224,6 +256,9 @@ export async function runSpec(runId: string) {
 
     const runSteps = async (steps: CaseSpecStep[]): Promise<boolean> => {
       for (const step of steps) {
+        if (await cancel.check()) {
+          throw new RunCancelledError();
+        }
         if (isBranchStep(step)) {
           const index = actions.length;
           const started = Date.now();
@@ -406,6 +441,7 @@ export async function runSpec(runId: string) {
     }
 
     const finishedAt = new Date();
+    const stopped = await cancel.check();
     const failed = actions.find((action) => !action.ok);
     const trace = traceSchema.parse({
       version: "1",
@@ -427,17 +463,32 @@ export async function runSpec(runId: string) {
       trace,
       traceKey,
       videoKey,
-      status: failed ? "failed" : "passed",
+      status: stopped ? "cancelled" : failed ? "failed" : "passed",
       finishedAt,
       failingStepIndex: failed?.index ?? null,
-      problemNote: failed
-        ? `Failed at step ${failed.index + 1} (${failed.type}): ${failed.error}`
-        : null,
+      problemNote: stopped
+        ? "Stopped"
+        : failed
+          ? `Failed at step ${failed.index + 1} (${failed.type}): ${failed.error}`
+          : null,
       consoleErrors,
       networkFailures,
     });
   } catch (error) {
     await closeBrowser();
+    if (error instanceof RunCancelledError || (await cancel.check())) {
+      await prisma.run.update({
+        where: { id: runId },
+        data: {
+          status: "cancelled",
+          finishedAt: new Date(),
+          problemNote: "Stopped",
+          consoleErrors,
+          networkFailures,
+        },
+      });
+      return;
+    }
     const message = error instanceof Error ? error.message : "Spec run failed";
     await prisma.run.update({
       where: { id: runId },
@@ -451,6 +502,7 @@ export async function runSpec(runId: string) {
     });
     throw error;
   } finally {
+    await cancel.close().catch(() => undefined);
     await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
@@ -874,7 +926,7 @@ async function persistOutcome(input: {
   trace: Trace;
   traceKey: string;
   videoKey: string | null;
-  status: "passed" | "failed";
+  status: "passed" | "failed" | "cancelled";
   finishedAt: Date;
   failingStepIndex: number | null;
   problemNote: string | null;

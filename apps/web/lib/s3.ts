@@ -1,4 +1,4 @@
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export function createS3() {
@@ -27,4 +27,13 @@ export function publicObjectUrl(key: string) {
   const endpoint = (process.env.S3_ENDPOINT ?? "http://localhost:9000").replace(/\/$/, "");
   const bucket = s3Bucket();
   return `${endpoint}/${bucket}/${key}`;
+}
+
+export async function deleteObject(key: string) {
+  await createS3().send(
+    new DeleteObjectCommand({
+      Bucket: s3Bucket(),
+      Key: key,
+    }),
+  );
 }
