@@ -108,6 +108,7 @@ function compactStep(step: CasePromptStep, index: number, whereRoute: string): C
     route: step.route ?? (step.intent === "navigate" ? whereRoute : undefined),
     target: step.target,
     value: step.value,
+    as: step.as && step.as !== "any" ? step.as : undefined,
     if: activeGuard(step.if),
     unless: activeGuard(step.unless),
   };
@@ -125,6 +126,9 @@ function compactStep(step: CasePromptStep, index: number, whereRoute: string): C
   }
   if (!compacted.value) {
     delete compacted.value;
+  }
+  if (!compacted.as) {
+    delete compacted.as;
   }
   return compacted;
 }
@@ -192,7 +196,13 @@ function formatEnglishSteps(steps: CasePromptStep[], indent: string): string {
           no,
         ].join("\n");
       }
-      const bits = [step.intent, step.route, step.target, step.value].filter(Boolean);
+      const bits = [
+        step.intent,
+        step.route,
+        step.target,
+        step.value,
+        step.as && step.as !== "any" ? `as ${step.as}` : null,
+      ].filter(Boolean);
       const body = bits.join(" ");
       if (step.if) {
         return `${indent}${index + 1}. If ${guardLabel(step.if)}, ${body}`;

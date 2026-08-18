@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { type CasePrompt, type CasePromptActionStep, type CasePromptStep } from "@witnessai/schema";
+import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, TARGET_KINDS, type TargetKind } from "@witnessai/schema";
 
 const INTENTS = ["navigate", "click", "choose", "set", "submit", "wait", "assert"] as const;
 
@@ -516,7 +516,7 @@ function ActionCard({
 }) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-2">
-      <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-4">
+      <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[7rem_6.5rem_1fr_1fr_1fr]">
         <select
           disabled={disabled}
           value={step.intent}
@@ -528,6 +528,22 @@ function ActionCard({
           {INTENTS.map((intent) => (
             <option key={intent} value={intent}>
               {intent}
+            </option>
+          ))}
+        </select>
+        <select
+          disabled={disabled || step.intent === "navigate"}
+          value={step.as ?? "any"}
+          onChange={(event) => {
+            const kind = event.target.value as TargetKind;
+            onChange({ ...step, as: kind === "any" ? undefined : kind });
+          }}
+          className={inputClass}
+          aria-label="Element kind"
+        >
+          {TARGET_KINDS.map((kind) => (
+            <option key={kind} value={kind}>
+              {kind}
             </option>
           ))}
         </select>

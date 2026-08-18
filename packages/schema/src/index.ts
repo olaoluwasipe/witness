@@ -8,11 +8,16 @@ export {
   parseGuardPhrase,
   splitGuardPrefix,
   stepGuardSchema,
+  targetKindSchema,
+  parseTargetKind,
+  splitTargetKind,
+  TARGET_KINDS,
   type CaseSpec,
   type CaseSpecActionStep,
   type CaseSpecBranchStep,
   type CaseSpecStep,
   type StepGuard,
+  type TargetKind,
 } from "./case-spec";
 export {
   casePromptSchema,

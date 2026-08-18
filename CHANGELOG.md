@@ -16,6 +16,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Target kind** — each step can target a textbox, button, link, checkbox, select, or text so a label like Email does not steal `id="email"`.
 - **Show cursor** — optional product toggle next to Login paints a pointer in the live browser and the run video.
 - **Duplicate case** — a copy icon on each explorer row creates a `(copy)` you can edit; runs are not copied.
 - **Case explorer** — search cases by title or English; runs stay collapsed until you expand a case.

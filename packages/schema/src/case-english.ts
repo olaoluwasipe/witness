@@ -8,6 +8,7 @@ import {
 import {
   parseGuardPhrase,
   splitGuardPrefix,
+  splitTargetKind,
   isOpenConditional,
   type StepGuard,
 } from "./case-spec";
@@ -341,12 +342,14 @@ function parseEnglishSteps(
   }
 
   const rest = cleaned.slice(match.verb.length).trim();
+  const { rest: body, as: kind } = splitTargetKind(rest);
   const guards = {
     ...(split.if ? { if: split.if } : {}),
     ...(split.unless ? { unless: split.unless } : {}),
+    ...(kind ? { as: kind } : {}),
   };
   if (match.intent === "choose") {
-    const parts = rest.split(/\s+and\s+/i).map((part) => part.trim()).filter(Boolean);
+    const parts = body.split(/\s+and\s+/i).map((part) => part.trim()).filter(Boolean);
     if (parts.length > 1) {
       return {
         steps: parts.map((part) => ({
@@ -360,7 +363,7 @@ function parseEnglishSteps(
   }
 
   return {
-    steps: [{ ...stepFromIntent(match.intent, rest), ...guards }],
+    steps: [{ ...stepFromIntent(match.intent, body), ...guards }],
     lastIf: split.lastIf,
   };
 }

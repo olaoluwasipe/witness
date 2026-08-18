@@ -2,7 +2,7 @@ import {
   casePromptSchema,
   type CasePrompt,
 } from "./case-prompt";
-import { splitGuardPrefix, isOpenConditional, type StepGuard } from "./case-spec";
+import { splitGuardPrefix, splitTargetKind, isOpenConditional, type StepGuard } from "./case-spec";
 
 const INTENTS = [
   "navigate",
@@ -284,17 +284,19 @@ function parseStep(
     );
   }
   const rest = split.body.slice(intent.length).trim();
+  const { rest: body, as: kind } = splitTargetKind(rest);
   const guards = {
     ...(split.if ? { if: split.if } : {}),
     ...(split.unless ? { unless: split.unless } : {}),
+    ...(kind ? { as: kind } : {}),
   };
   if (intent === "navigate") {
-    return { step: { intent, route: rest || undefined, ...guards }, lastIf: split.lastIf };
+    return { step: { intent, route: body || undefined, ...guards }, lastIf: split.lastIf };
   }
   if (intent === "set" || intent === "choose") {
-    return { step: { intent, ...splitTargetValue(rest), ...guards }, lastIf: split.lastIf };
+    return { step: { intent, ...splitTargetValue(body), ...guards }, lastIf: split.lastIf };
   }
-  return { step: { intent, target: rest || undefined, ...guards }, lastIf: split.lastIf };
+  return { step: { intent, target: body || undefined, ...guards }, lastIf: split.lastIf };
 }
 
 function splitTargetValue(rest: string): { target?: string; value?: string } {

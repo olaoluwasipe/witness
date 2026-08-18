@@ -16,6 +16,7 @@ import {
   type CaseSpecActionStep,
   type CaseSpecStep,
   type StepGuard,
+  type TargetKind,
   type Trace,
   type TraceAction,
   type TraceActionType,
@@ -558,6 +559,22 @@ async function guardMatches(page: Page, guard: StepGuard, _target: TargetConfig)
   return inputValue === guard.value || text.includes(guard.value);
 }
 
+function locateKind(step: CaseSpecActionStep): TargetKind {
+  if (step.as) {
+    return step.as;
+  }
+  if (step.intent === "set") {
+    return "textbox";
+  }
+  if (step.intent === "choose") {
+    return "select";
+  }
+  if (step.intent === "submit") {
+    return "button";
+  }
+  return "any";
+}
+
 async function executeStep(
   page: Page,
   step: CaseSpecActionStep,
@@ -584,6 +601,7 @@ async function executeStep(
         required(step.target, "click needs a target"),
         target.selectorPreference,
         "click",
+        locateKind(step),
       );
       await showInView(found.locator);
       await clickLocator(page, found.locator, target.showCursor);
@@ -600,6 +618,7 @@ async function executeStep(
         required(step.target, "set needs a target"),
         target.selectorPreference,
         "fill",
+        locateKind(step),
       );
       await showInView(found.locator);
       await fillLocator(page, found.locator, required(step.value, "set needs a value"), target.showCursor);
@@ -616,6 +635,7 @@ async function executeStep(
         required(step.target, "choose needs a target"),
         target.selectorPreference,
         "fill",
+        locateKind(step),
       );
       await showInView(found.locator);
       await chooseValue(page, found.locator, required(step.value, "choose needs a value"), target.showCursor);
@@ -633,6 +653,7 @@ async function executeStep(
           step.target,
           target.selectorPreference,
           "click",
+          locateKind(step),
         );
         await showInView(found.locator);
         await clickLocator(page, found.locator, target.showCursor);
@@ -668,6 +689,7 @@ async function executeStep(
         required(step.target, "wait needs a target or timeout"),
         target.selectorPreference,
         "any",
+        locateKind(step),
       );
       await found.locator.waitFor({ state: "visible" });
       return {
@@ -728,7 +750,7 @@ async function executeExpect(
     };
   }
 
-  const found = await resolveLocator(page, expect.target, target.selectorPreference, "any");
+  const found = await resolveLocator(page, expect.target, target.selectorPreference, "any", "textbox");
   await showInView(found.locator);
   const inputValue = await found.locator.inputValue().catch(() => null);
   const text = (await found.locator.innerText().catch(() => "")).trim();
