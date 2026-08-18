@@ -29,7 +29,21 @@ export async function POST(
     }
 
     const contentType = request.headers.get("content-type") ?? "";
-    const writes = await readCaseWrites(request, contentType);
+    const { writes: incoming, skipExisting } = await readCaseWrites(request, contentType);
+    let writes = incoming;
+
+    if (skipExisting) {
+      const existing = await prisma.case.findMany({
+        where: { targetId: target.id },
+        select: { title: true },
+      });
+      const titles = new Set(existing.map((item) => item.title.toLowerCase()));
+      writes = writes.filter((write) => !titles.has(write.prompt.what.title.toLowerCase()));
+    }
+
+    if (writes.length === 0) {
+      return NextResponse.json({ count: 0, ids: [] });
+    }
 
     const created = await prisma.$transaction(
       writes.map((write) => {
@@ -77,22 +91,33 @@ export async function POST(
 async function readCaseWrites(
   request: Request,
   contentType: string,
-): Promise<Array<{ prompt: CasePrompt; sourceEnglish?: string }>> {
+): Promise<{ writes: Array<{ prompt: CasePrompt; sourceEnglish?: string }>; skipExisting: boolean }> {
   if (contentType.includes("text/csv")) {
-    return parseCaseIngest(await request.text()).map((prompt) => ({ prompt }));
+    return {
+      writes: parseCaseIngest(await request.text()).map((prompt) => ({ prompt })),
+      skipExisting: false,
+    };
   }
 
   const json: unknown = await request.json();
+  const skipExisting =
+    Boolean(json) &&
+    typeof json === "object" &&
+    !Array.isArray(json) &&
+    (json as { skipExisting?: unknown }).skipExisting === true;
   const write = readCaseWrite(json);
   if (write) {
-    return [write];
+    return { writes: [write], skipExisting };
   }
 
   try {
-    return parseCaseIngest(json).map((prompt) => ({ prompt }));
+    return {
+      writes: parseCaseIngest(json).map((prompt) => ({ prompt })),
+      skipExisting,
+    };
   } catch (ingestError) {
     try {
-      return [{ prompt: parseUploadedCase(json) }];
+      return { writes: [{ prompt: parseUploadedCase(json) }], skipExisting };
     } catch {
       throw ingestError;
     }

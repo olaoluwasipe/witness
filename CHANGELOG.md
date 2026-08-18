@@ -11,10 +11,12 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- **Sample cases** — Sample skips titles already on the product instead of cloning the whole list.
 - **Conditional steps** — If/Otherwise can wrap across lines and include spaces; the guard field accepts returns (collapsed to a single phrase when matching).
 
 ### Added
 
+- **Duplicate case** — a copy icon on each explorer row creates a `(copy)` you can edit; runs are not copied.
 - **Case explorer** — search cases by title or English; runs stay collapsed until you expand a case.
 - **Run errors** — a slide-out on the selected run lists flow failures, page console errors, and HTTP 4xx/5xx.
 - **If / Yes / No blocks** — a flowchart section runs one arm of nested steps when text is on the page; per-step `if` / `unless` guards stay.

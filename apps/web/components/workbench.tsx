@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { CasePrompt, RedactedLoginRecipe } from "@witnessai/schema";
+import type { CasePrompt, CasePromptStep, RedactedLoginRecipe } from "@witnessai/schema";
 import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
 import { rememberProduct } from "@/lib/recents";
 
@@ -196,6 +196,45 @@ function runErrorCounts(run: Run | null) {
 }
 function copyPrompt(prompt: CasePrompt): CasePrompt {
   return ensureStepIds(JSON.parse(JSON.stringify(prompt)) as CasePrompt);
+}
+
+function nextCopyTitle(title: string, existing: string[]): string {
+  const used = new Set(existing.map((item) => item.toLowerCase()));
+  const base = title.replace(/\s+\(copy(?: \d+)?\)$/i, "").trim() || title;
+  let candidate = `${base} (copy)`;
+  let n = 2;
+  while (used.has(candidate.toLowerCase())) {
+    candidate = `${base} (copy ${n})`;
+    n += 1;
+  }
+  return candidate;
+}
+
+function stripStepIds(steps: CasePromptStep[]): CasePromptStep[] {
+  return steps.map((step) => {
+    if (step.intent === "branch") {
+      const { id: _id, ...rest } = step;
+      return {
+        ...rest,
+        then: stripStepIds(step.then),
+        else: stripStepIds(step.else),
+      };
+    }
+    const { id: _id, ...rest } = step;
+    return rest;
+  });
+}
+
+function duplicatePrompt(prompt: CasePrompt, title: string): CasePrompt {
+  const cloned = JSON.parse(JSON.stringify(prompt)) as CasePrompt;
+  return ensureStepIds({
+    ...cloned,
+    what: {
+      ...cloned.what,
+      title,
+      steps: stripStepIds(cloned.what.steps),
+    },
+  });
 }
 
 async function postCases(productId: string, body: unknown) {
@@ -410,7 +449,7 @@ export function Workbench({ productId }: { productId: string }) {
         throw new Error("Could not load the sample CSV");
       }
       const csv = await response.text();
-      const created = await postCases(productId, { csv });
+      const created = await postCases(productId, { csv, skipExisting: true });
       await loadProduct();
       if (created[0]) {
         setSelection({ kind: "case", caseId: created[0] });
@@ -418,6 +457,36 @@ export function Workbench({ productId }: { productId: string }) {
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not parse sample CSV");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function duplicateCase(testCase: ProductCase) {
+    if (!product) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const prompt = duplicatePrompt(
+        testCase.prompt,
+        nextCopyTitle(
+          testCase.title,
+          product.cases.map((item) => item.title),
+        ),
+      );
+      const created = await postCases(productId, { prompt });
+      await loadProduct();
+      if (created[0]) {
+        setDraft(copyPrompt(prompt));
+        setSourceEnglish("");
+        setSelection({ kind: "case", caseId: created[0] });
+        setTab("case");
+        setRun(null);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not duplicate case");
     } finally {
       setBusy(false);
     }
@@ -639,6 +708,16 @@ export function Workbench({ productId }: { productId: string }) {
                         }}
                       />
                     </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={`Duplicate ${testCase.title}`}
+                      title="Duplicate case"
+                      onClick={() => void duplicateCase(testCase)}
+                      className="flex w-7 shrink-0 items-center justify-center text-zinc-600 hover:text-zinc-200 disabled:opacity-40"
+                    >
+                      <DuplicateIcon />
+                    </button>
                   </div>
                   {expanded
                     ? testCase.runs.map((summary) => (
@@ -890,6 +969,22 @@ function CasePane({
         Download sample CSV
       </a>
     </EmptyState>
+  );
+}
+
+function DuplicateIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      className="h-3.5 w-3.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.25"
+    >
+      <rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.25" />
+      <path d="M10.75 5.25V3.75A1.25 1.25 0 0 0 9.5 2.5H3.75A1.25 1.25 0 0 0 2.5 3.75V9.5a1.25 1.25 0 0 0 1.25 1.25h1.5" />
+    </svg>
   );
 }
 

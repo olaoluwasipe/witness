@@ -2,7 +2,7 @@
 
 ## What it does
 
-The left **Test cases** list can be filtered by title or pasted English. Runs under a case stay hidden until you expand that case. Starting a run expands it so the new run is visible.
+The left **Test cases** list can be filtered by title or pasted English. Runs under a case stay hidden until you expand that case. Starting a run expands it so the new run is visible. A copy icon on each row duplicates that case as `(copy)` (then `(copy 2)`, …) without copying runs. **Sample** only adds fixtures whose titles are not already on the product.
 
 ## Who uses it
 
@@ -13,6 +13,8 @@ Anyone with more than a handful of cases or repeated runs on one product.
 1. Open a product with several cases.
 2. Type in **Search cases**.
 3. Use the ▸ / ▾ control on a case to show or hide its runs. Clicking the case title still opens the editor.
+4. Click the copy icon on a row to duplicate that case and edit the copy.
+5. Click **Sample** twice: the second click should not add another `hello` / `Sign in as owner` / `Create a contact`.
 
 The product API still returns at most the latest 8 runs per case.
 
