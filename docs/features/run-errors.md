@@ -2,7 +2,7 @@
 
 ## What it does
 
-Opens a slide-out on the selected run with errors already saved on that run: **Flow** (failed steps), **Console** (page `console.error` / crashes), and **Network** (HTTP 4xx/5xx). Clicking a flow row selects that step in the tree.
+Opens a slide-out on the selected run with errors already saved on that run: **Flow** (failed steps), **Console** (page `console.error` / crashes), and **Network** (HTTP 4xx/5xx). Clicking a flow row selects that step in the tree. Failures are not repeated above the browser screenshot.
 
 ## Who uses it
 

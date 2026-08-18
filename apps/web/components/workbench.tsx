@@ -920,9 +920,6 @@ function BrowserPane({
             ? `Step ${step.index + 1} · ${stepKind(step)} · ${stepLabel(step)}`
             : "Last captured frame"}
         </p>
-        {run.problemNote ? (
-          <p className="text-xs text-amber-200/80">{run.problemNote}</p>
-        ) : null}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={screenshot.url}

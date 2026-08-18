@@ -6,6 +6,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **Run errors** — failures live only in the Errors drawer, not above the browser frame.
 - **Run log** — If checks show as `if` with yes/no; skipped navigates use the route you set; sidebar verbs match the form (`navigate`, `set`, `choose`).
 
 ### Fixed
