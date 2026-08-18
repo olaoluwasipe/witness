@@ -43,10 +43,27 @@ type Artifact = {
   url: string;
 };
 
+type ConsoleError = {
+  level?: string;
+  text: string;
+  timestamp?: string;
+  url?: string | null;
+};
+
+type NetworkFailure = {
+  url: string;
+  status: number | null;
+  method: string;
+  timestamp?: string;
+};
+
 type Run = {
   id: string;
   status: string;
   problemNote: string | null;
+  failingStepIndex: number | null;
+  consoleErrors: ConsoleError[] | null;
+  networkFailures: NetworkFailure[] | null;
   steps: Step[];
   artifacts: Artifact[];
 };
@@ -157,6 +174,26 @@ function isCsvFile(file: File, text: string) {
   return !start.startsWith("{") && !start.startsWith("[") && /^title,/i.test(start);
 }
 
+function asList<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+function isFlowFailure(step: Step) {
+  if (step.ok) {
+    return false;
+  }
+  return step.error !== "skipped" && step.error !== "yes" && step.error !== "no";
+}
+
+function runErrorCounts(run: Run | null) {
+  if (!run) {
+    return { flow: 0, console: 0, network: 0, total: 0 };
+  }
+  const flow = run.steps.filter(isFlowFailure).length + (run.problemNote && !run.steps.some(isFlowFailure) ? 1 : 0);
+  const consoleCount = asList<ConsoleError>(run.consoleErrors).length;
+  const network = asList<NetworkFailure>(run.networkFailures).length;
+  return { flow, console: consoleCount, network, total: flow + consoleCount + network };
+}
 function copyPrompt(prompt: CasePrompt): CasePrompt {
   return ensureStepIds(JSON.parse(JSON.stringify(prompt)) as CasePrompt);
 }
@@ -202,6 +239,7 @@ export function Workbench({ productId }: { productId: string }) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [run, setRun] = useState<Run | null>(null);
   const [tab, setTab] = useState<EditorTab>("case");
+  const [errorsOpen, setErrorsOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<CasePrompt>(emptyPrompt("/"));
@@ -287,6 +325,7 @@ export function Workbench({ productId }: { productId: string }) {
   }, [run, poll]);
 
   const running = Boolean(run && ["queued", "running"].includes(run.status));
+  const errorCounts = runErrorCounts(run);
   const video = run?.artifacts.find((artifact) => artifact.kind === "video");
   const selectedStep =
     selection?.kind === "step"
@@ -599,8 +638,9 @@ export function Workbench({ productId }: { productId: string }) {
           </div>
         </aside>
 
-        <section className="flex min-w-0 flex-1 flex-col bg-zinc-950">
-          <div className="flex h-9 shrink-0 items-center border-b border-zinc-800 bg-zinc-900">
+        <section className="relative flex min-w-0 flex-1 flex-col bg-zinc-950">
+          <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-900">
+            <div className="flex min-w-0 items-center">
             <EditorTabButton
               active={tab === "case"}
               onClick={() => setTab("case")}
@@ -617,6 +657,21 @@ export function Workbench({ productId }: { productId: string }) {
               label="Video"
               muted={!video}
             />
+            </div>
+            {run ? (
+              <button
+                type="button"
+                onClick={() => setErrorsOpen((open) => !open)}
+                className={`mr-2 rounded-md px-2 py-1 text-[11px] ${
+                  errorsOpen ? "bg-zinc-800 text-zinc-100" : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Errors
+                {errorCounts.total > 0 ? (
+                  <span className="ml-1.5 font-mono text-red-300">{errorCounts.total}</span>
+                ) : null}
+              </button>
+            ) : null}
           </div>
           <div className="min-h-0 flex-1 overflow-auto p-4">
             {tab === "case" ? (
@@ -644,6 +699,23 @@ export function Workbench({ productId }: { productId: string }) {
               <VideoPane videoUrl={video?.url ?? null} running={running} />
             ) : null}
           </div>
+          <ErrorDrawer
+            open={Boolean(run) && errorsOpen}
+            run={run}
+            onClose={() => setErrorsOpen(false)}
+            onSelectStep={(stepId) => {
+              if (!selection || !("caseId" in selection) || !("runId" in selection)) {
+                return;
+              }
+              setSelection({
+                kind: "step",
+                caseId: selection.caseId,
+                runId: selection.runId,
+                stepId,
+              });
+              setTab("browser");
+            }}
+          />
         </section>
       </div>
     </div>
@@ -1113,6 +1185,145 @@ function LoginPanel({
         </form>
       ) : null}
     </div>
+  );
+}
+
+function formatClock(value?: string) {
+  if (!value) {
+    return null;
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function ErrorDrawer({
+  open,
+  run,
+  onClose,
+  onSelectStep,
+}: {
+  open: boolean;
+  run: Run | null;
+  onClose: () => void;
+  onSelectStep: (stepId: string) => void;
+}) {
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const flowSteps = run?.steps.filter(isFlowFailure) ?? [];
+  const consoleErrors = asList<ConsoleError>(run?.consoleErrors);
+  const networkFailures = asList<NetworkFailure>(run?.networkFailures);
+  const orphanNote = run?.problemNote && flowSteps.length === 0 ? run.problemNote : null;
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Close errors"
+        onClick={onClose}
+        className={`absolute inset-0 z-20 bg-black/40 transition-opacity ${
+          open ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      />
+      <aside
+        className={`absolute inset-y-0 right-0 z-30 flex w-80 flex-col border-l border-zinc-800 bg-zinc-900 shadow-2xl transition-transform duration-200 ${
+          open ? "translate-x-0" : "pointer-events-none translate-x-full"
+        }`}
+      >
+        <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-800 px-3">
+          <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+            Run errors
+          </span>
+          <button type="button" className="text-[11px] text-zinc-400 hover:text-zinc-200" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto p-3">
+          {!run || (flowSteps.length === 0 && !orphanNote && consoleErrors.length === 0 && networkFailures.length === 0) ? (
+            <p className="text-xs text-zinc-500">No errors on this run.</p>
+          ) : (
+            <div className="flex flex-col gap-5">
+              <ErrorSection title="Flow" count={flowSteps.length + (orphanNote ? 1 : 0)}>
+                {orphanNote ? <p className="text-xs leading-5 text-red-300">{orphanNote}</p> : null}
+                {flowSteps.map((step) => (
+                  <button
+                    key={step.id}
+                    type="button"
+                    onClick={() => onSelectStep(step.id)}
+                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2 text-left hover:border-zinc-600"
+                  >
+                    <p className="font-mono text-[11px] text-zinc-400">
+                      Step {step.index + 1} · {stepKind(step)} {stepLabel(step)}
+                    </p>
+                    <p className="mt-1 text-xs leading-5 text-red-300">{step.error}</p>
+                  </button>
+                ))}
+              </ErrorSection>
+              <ErrorSection title="Console" count={consoleErrors.length}>
+                {consoleErrors.map((entry, index) => (
+                  <div key={`${entry.timestamp ?? "c"}-${index}`} className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2">
+                    <p className="text-[11px] text-zinc-500">
+                      {[entry.level ?? "error", formatClock(entry.timestamp)].filter(Boolean).join(" · ")}
+                    </p>
+                    <p className="mt-1 text-xs leading-5 break-words text-red-300">{entry.text}</p>
+                    {entry.url ? (
+                      <p className="mt-1 truncate font-mono text-[10px] text-zinc-600">{entry.url}</p>
+                    ) : null}
+                  </div>
+                ))}
+              </ErrorSection>
+              <ErrorSection title="Network" count={networkFailures.length}>
+                {networkFailures.map((entry, index) => (
+                  <div key={`${entry.url}-${index}`} className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2">
+                    <p className="text-[11px] text-zinc-500">
+                      {entry.method} {entry.status ?? "failed"}
+                      {formatClock(entry.timestamp) ? ` · ${formatClock(entry.timestamp)}` : ""}
+                    </p>
+                    <p className="mt-1 break-all font-mono text-[11px] text-red-300">{entry.url}</p>
+                  </div>
+                ))}
+              </ErrorSection>
+            </div>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+}
+
+function ErrorSection({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  count: number;
+  children: ReactNode;
+}) {
+  if (count === 0) {
+    return null;
+  }
+  return (
+    <section className="flex flex-col gap-2">
+      <h3 className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+        {title}
+        <span className="ml-1.5 font-mono text-zinc-400">{count}</span>
+      </h3>
+      {children}
+    </section>
   );
 }
 
