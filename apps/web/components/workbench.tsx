@@ -76,7 +76,7 @@ function shortId(id: string) {
 }
 
 function statusTone(status: string) {
-  if (status === "passed" || status === "ok" || status === "ready") {
+  if (status === "passed" || status === "ok" || status === "ready" || status === "yes") {
     return "text-emerald-400";
   }
   if (status === "failed" || status === "error" || status === "fail") {
@@ -85,17 +85,56 @@ function statusTone(status: string) {
   if (status === "running" || status === "queued") {
     return "text-amber-300";
   }
-  if (status === "skipped" || status === "skip") {
+  if (status === "skipped" || status === "skip" || status === "no") {
     return "text-zinc-500";
   }
   return "text-zinc-500";
 }
 
-function stepLabel(step: Step) {
-  if (step.actionType === "goto") {
-    return pathFromUrl(step.url);
+function stepKind(step: Step) {
+  switch (step.actionType) {
+    case "goto":
+      return "navigate";
+    case "fill":
+      return "set";
+    case "select":
+      return "choose";
+    case "check":
+    case "if":
+      return "if";
+    default:
+      return step.actionType;
   }
-  return step.selector ?? step.intent ?? step.actionType;
+}
+
+function stepMeta(step: Step) {
+  if (step.error === "skipped") {
+    return "skip";
+  }
+  if (step.error === "yes" || step.error === "no") {
+    return step.error;
+  }
+  return step.ok ? "ok" : "fail";
+}
+
+function stepLabel(step: Step) {
+  if (stepKind(step) === "if") {
+    return humanText(step.selector) ?? "page text";
+  }
+  if (step.actionType === "goto") {
+    return humanText(step.selector) ?? pathFromUrl(step.url);
+  }
+  return humanText(step.selector) ?? humanText(step.intent) ?? step.actionType;
+}
+
+function humanText(value: string | null | undefined) {
+  if (!value?.trim()) {
+    return null;
+  }
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
+    return null;
+  }
+  return value;
 }
 
 function screenshotFor(run: Run | null, step: Step | null) {
@@ -537,11 +576,9 @@ export function Workbench({ productId }: { productId: string }) {
                                 selection.kind === "step" && selection.stepId === step.id
                               }
                               depth={2}
-                              label={`${step.actionType}  ${stepLabel(step)}`}
-                              meta={step.error === "skipped" ? "skip" : step.ok ? "ok" : "fail"}
-                              metaClass={statusTone(
-                                step.error === "skipped" ? "skip" : step.ok ? "ok" : "fail",
-                              )}
+                              label={`${stepKind(step)}  ${stepLabel(step)}`}
+                              meta={stepMeta(step)}
+                              metaClass={statusTone(stepMeta(step))}
                               onClick={() => {
                                 setSelection({
                                   kind: "step",
@@ -808,7 +845,7 @@ function BrowserPane({
       <div className="flex h-full flex-col gap-2">
         <p className="text-xs text-zinc-500">
           {step
-            ? `Step ${step.index + 1} · ${step.actionType} · ${stepLabel(step)}`
+            ? `Step ${step.index + 1} · ${stepKind(step)} · ${stepLabel(step)}`
             : "Last captured frame"}
         </p>
         {run.problemNote ? (
@@ -886,7 +923,7 @@ function LiveBrowser({ runId, step }: { runId: string; step: Step | null }) {
           Live
         </span>
         {step
-          ? `Step ${step.index + 1} · ${step.actionType} · ${stepLabel(step)}`
+          ? `Step ${step.index + 1} · ${stepKind(step)} · ${stepLabel(step)}`
           : "Chromium session"}
       </p>
       {/* eslint-disable-next-line @next/next/no-img-element */}

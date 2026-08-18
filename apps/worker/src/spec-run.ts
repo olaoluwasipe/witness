@@ -179,13 +179,13 @@ export async function runSpec(runId: string) {
           actions.push(
             makeAction({
               index: actions.length,
-              type: "wait",
+              type: "if",
               caseStepId: step.id,
               started: Date.now(),
               url: sessionPage.url(),
-              selector: null,
+              selector: guardLabel(step.check),
               candidates: [],
-              value: guardLabel(step.check),
+              value: null,
               screenshot: null,
               ok: true,
               skipped: true,
@@ -228,17 +228,17 @@ export async function runSpec(runId: string) {
           actions.push(
             makeAction({
               index,
-              type: "wait",
+              type: "if",
               caseStepId: step.id,
               started,
               url: sessionPage.url(),
-              selector: null,
+              selector: guardLabel(step.check),
               candidates: [],
-              value: `${guardLabel(step.check)} (${matched ? "yes" : "no"})`,
+              value: matched ? "yes" : "no",
               screenshot,
               ok: true,
               skipped: false,
-              error: null,
+              error: matched ? "yes" : "no",
             }),
           );
           const chosen = matched ? step.then : step.else;
@@ -566,7 +566,7 @@ async function executeStep(
       if (target.waitStrategy === "networkidle_capped") {
         await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
       }
-      return { type: "goto", selector: null, candidates: [], value: url };
+      return { type: "goto", selector: step.route ?? null, candidates: [], value: url };
     }
     case "click": {
       const found = await resolveLocator(
@@ -823,8 +823,9 @@ function actionTypeFor(intent: CaseSpecActionStep["intent"] | "branch"): TraceAc
     case "choose":
       return "select";
     case "wait":
-    case "branch":
       return "wait";
+    case "branch":
+      return "if";
     case "assert":
       return "assert";
     default:

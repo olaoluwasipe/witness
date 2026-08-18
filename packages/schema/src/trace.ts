@@ -6,6 +6,7 @@ export const traceActionTypeSchema = z.enum([
   "fill",
   "select",
   "check",
+  "if",
   "press",
   "wait",
   "assert",

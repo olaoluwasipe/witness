@@ -6,7 +6,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
-- **Case form** — Add step / Add If sit under each row so you can insert without scrolling to the list header.
+- **Run log** — If checks show as `if` with yes/no; skipped navigates use the route you set; sidebar verbs match the form (`navigate`, `set`, `choose`).
 
 ### Fixed
 
