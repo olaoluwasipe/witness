@@ -1,0 +1,25 @@
+---
+description: Commit each tested slice, update CHANGELOG, and document user-facing features
+alwaysApply: true
+---
+
+# Ship as you go
+
+This repo **opts in** to committing after each shippable slice. Do not wait for the user to say "commit".
+
+## After each complete slice
+
+A slice is complete when the change works and the relevant typecheck (or an explicit reason there is none) is done.
+
+1. Commit it. Use a HEREDOC message: Conventional Commits prefix, 1–2 sentences on **why**.
+2. Prepend a bullet under `CHANGELOG.md` → `[Unreleased]`.
+3. For a **user-facing** feature (new behavior, not a one-line fix or formatting-only change), add or update `docs/features/<slug>.md`.
+
+Read `.cursor/skills/ship-feature/SKILL.md` for templates and git safety.
+
+## Do not
+
+- Commit mid-refactor, with failing typecheck, or from a hook
+- Commit `.env`, credentials, or secrets
+- Use `--no-verify`, `--amend` (unless the amend rules allow it), or force push
+- Write a feature doc for formatting-only or purely internal refactors
