@@ -1,9 +1,17 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
+import { mergeLoginRecipe, redactLoginRecipe } from "@witnessai/schema";
+import { z, ZodError } from "zod";
 import { ensureWorkspace } from "@/lib/bootstrap";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+const patchTargetSchema = z.object({
+  name: z.string().min(1).optional(),
+  baseUrl: z.string().url().optional(),
+  loginRecipe: z.unknown().optional(),
+});
 
 export async function GET(
   _request: Request,
@@ -29,5 +37,71 @@ export async function GET(
   if (!target) {
     return NextResponse.json({ error: "Product not found" }, { status: 404 });
   }
-  return NextResponse.json(target);
+  return NextResponse.json(serializeTarget(target));
+}
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    await ensureWorkspace();
+    const { id } = await context.params;
+    const existing = await prisma.target.findUnique({ where: { id } });
+    if (!existing) {
+      return NextResponse.json({ error: "Product not found" }, { status: 404 });
+    }
+
+    const body = patchTargetSchema.parse(await request.json());
+    const data: {
+      name?: string;
+      baseUrl?: string;
+      loginRecipe?: ReturnType<typeof mergeLoginRecipe>;
+    } = {};
+
+    if (body.name) {
+      data.name = body.name;
+    }
+    if (body.baseUrl) {
+      data.baseUrl = body.baseUrl;
+    }
+    if (body.loginRecipe !== undefined) {
+      data.loginRecipe = mergeLoginRecipe(existing.loginRecipe, body.loginRecipe);
+    }
+
+    const target = await prisma.target.update({
+      where: { id },
+      data,
+      include: {
+        cases: {
+          orderBy: { createdAt: "asc" },
+          include: {
+            runs: {
+              orderBy: { createdAt: "desc" },
+              take: 8,
+              select: { id: true, status: true, createdAt: true },
+            },
+          },
+        },
+      },
+    });
+
+    return NextResponse.json(serializeTarget(target));
+  } catch (error) {
+    if (error instanceof ZodError) {
+      return NextResponse.json(
+        { error: error.issues[0]?.message ?? "Invalid product update" },
+        { status: 400 },
+      );
+    }
+    const message = error instanceof Error ? error.message : "Could not update product";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+function serializeTarget<T extends { loginRecipe: unknown }>(target: T) {
+  return {
+    ...target,
+    loginRecipe: redactLoginRecipe(target.loginRecipe),
+  };
 }

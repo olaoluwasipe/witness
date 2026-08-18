@@ -14,6 +14,10 @@ export {
   parseCaseIngest,
   parseCsv,
 } from "./case-csv";
+export {
+  parseStructuredEnglish,
+  tryParseStructuredEnglish,
+} from "./case-english";
 export { tourExportSchema, type TourExport, type TourStep } from "./tour";
 export {
   traceSchema,
@@ -30,3 +34,14 @@ export {
 } from "./run";
 export { RUNS_QUEUE, type RunJobData, type RunJobKind } from "./queue";
 export { screencastChannel, screencastLatestKey } from "./screencast";
+export {
+  isAnonymousPersona,
+  isEmptyLoginRecipe,
+  loginRecipeSchema,
+  loginRecipeWriteSchema,
+  mergeLoginRecipe,
+  parseLoginRecipe,
+  redactLoginRecipe,
+  type LoginRecipe,
+  type RedactedLoginRecipe,
+} from "./login-recipe";

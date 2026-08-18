@@ -1,4 +1,5 @@
 import {
+  GetObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -41,4 +42,18 @@ export async function uploadJson(key: string, value: unknown) {
       ContentType: "application/json",
     }),
   );
+}
+
+export async function downloadJson<T = unknown>(key: string): Promise<T> {
+  const response = await createS3().send(
+    new GetObjectCommand({
+      Bucket: s3Bucket(),
+      Key: key,
+    }),
+  );
+  const text = await response.Body?.transformToString();
+  if (!text) {
+    throw new Error(`Empty object ${key}`);
+  }
+  return JSON.parse(text) as T;
 }

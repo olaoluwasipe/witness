@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
+import { casePromptSchema, compilePromptToSpec } from "@witnessai/schema";
 import {
-  casePromptSchema,
-  compilePromptToSpec,
-  promptToSourceEnglish,
-} from "@witnessai/schema";
+  readCaseWrite,
+  resolveSourceEnglish,
+  resolveSpecPromptVersion,
+} from "@/lib/case-write";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,24 +21,34 @@ export async function PATCH(
       return NextResponse.json({ error: "Case not found" }, { status: 404 });
     }
 
-    const parsed = casePromptSchema.safeParse(await request.json());
+    const body: unknown = await request.json();
+    const write = readCaseWrite(body);
+    const parsed = write ? { success: true as const, data: write.prompt } : casePromptSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json(
         { error: parsed.error.issues[0]?.message ?? "Invalid case" },
         { status: 400 },
       );
     }
-
     const prompt = parsed.data;
+
     const spec = compilePromptToSpec(prompt);
     const updated = await prisma.case.update({
       where: { id },
       data: {
         title: spec.title,
-        sourceEnglish: promptToSourceEnglish(prompt),
+        sourceEnglish: resolveSourceEnglish({
+          prompt,
+          incoming: write?.sourceEnglish,
+          existing: existing.sourceEnglish,
+          existingVersion: existing.specPromptVersion,
+        }),
         prompt,
         spec,
-        specPromptVersion: "what-when-where.v1",
+        specPromptVersion: resolveSpecPromptVersion({
+          incomingSourceEnglish: write?.sourceEnglish,
+          existingVersion: existing.specPromptVersion,
+        }),
         status: "ready",
       },
     });

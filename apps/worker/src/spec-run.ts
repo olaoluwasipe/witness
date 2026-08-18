@@ -5,12 +5,20 @@ import { chromium, type Browser, type BrowserContext, type Locator, type Page } 
 import { prisma } from "@witnessai/db";
 import {
   caseSpecSchema,
+  isAnonymousPersona,
+  parseLoginRecipe,
   traceSchema,
   type CaseSpec,
   type Trace,
   type TraceAction,
   type TraceActionType,
 } from "@witnessai/schema";
+import {
+  applyLoginRecipe,
+  loadStorageState,
+  persistStorageState,
+  sessionLooksStale,
+} from "./auth/recipes.js";
 import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
 import { startScreencast } from "./screencast.js";
 import { uploadFile, uploadJson } from "./s3.js";
@@ -34,11 +42,13 @@ const HELLO_SPEC: CaseSpec = caseSpecSchema.parse({
 });
 
 type TargetConfig = {
+  id?: string;
   baseUrl: string;
   viewport: { width: number; height: number };
   timezone: string;
   selectorPreference: string[];
   waitStrategy: string;
+  loginRecipe: unknown;
 };
 
 type ConsoleError = NonNullable<Trace["console"]>[number];
@@ -89,6 +99,11 @@ export async function runSpec(runId: string) {
   };
 
   try {
+    const recipe = parseLoginRecipe(target.loginRecipe);
+    const shouldLogin = Boolean(recipe && target.id && !isAnonymousPersona(spec.setup?.persona));
+    const storedState = shouldLogin ? await loadStorageState(recipe) : undefined;
+    let signedInWithCredentials = false;
+
     browser = await chromium.launch({
       headless: true,
       slowMo: 180,
@@ -100,10 +115,24 @@ export async function runSpec(runId: string) {
       viewport: target.viewport,
       timezoneId: target.timezone,
       recordVideo: { dir: videoDir, size: target.viewport },
+      ...(storedState ? { storageState: storedState } : {}),
     });
     page = await context.newPage();
     page.setDefaultTimeout(12_000);
     stopScreencast = await startScreencast(page, runId);
+
+    if (shouldLogin && recipe && target.id && !storedState) {
+      await applyLoginRecipe(page, context, recipe, {
+        id: target.id,
+        baseUrl: target.baseUrl,
+        selectorPreference: target.selectorPreference,
+      });
+      signedInWithCredentials = true;
+    }
+
+    if (!page || !context) {
+      throw new Error("Browser was not created");
+    }
 
     page.on("console", (message) => {
       if (message.type() === "error") {
@@ -138,7 +167,25 @@ export async function runSpec(runId: string) {
       const index = actions.length;
       const started = Date.now();
       try {
-        const result = await executeStep(page, step, target);
+        let result = await executeStep(page, step, target);
+        if (
+          step.intent === "navigate" &&
+          shouldLogin &&
+          recipe &&
+          target.id &&
+          !signedInWithCredentials &&
+          (await sessionLooksStale(page, recipe, target.baseUrl))
+        ) {
+          await applyLoginRecipe(page, context, recipe, {
+            id: target.id,
+            baseUrl: target.baseUrl,
+            selectorPreference: target.selectorPreference,
+          });
+          signedInWithCredentials = true;
+          result = await executeStep(page, step, target);
+        } else if (signedInWithCredentials && recipe && target.id && step.intent === "navigate") {
+          await persistStorageState(context, recipe, target.id).catch(() => undefined);
+        }
         await pause(STEP_DWELL_MS);
         const screenshot = await captureScreenshot(page, workDir, runId, index);
         actions.push(
@@ -292,19 +339,23 @@ function loadSpecAndTarget(record: {
   case: {
     spec: unknown;
     target: {
+      id: string;
       baseUrl: string;
       viewport: unknown;
       timezone: string;
       selectorPreference: unknown;
       waitStrategy: string;
+      loginRecipe: unknown;
     } | null;
   } | null;
   target: {
+    id: string;
     baseUrl: string;
     viewport: unknown;
     timezone: string;
     selectorPreference: unknown;
     waitStrategy: string;
+    loginRecipe: unknown;
   } | null;
 }): { spec: CaseSpec; target: TargetConfig } {
   const rawSpec = record.case?.spec ?? record.specSnapshot;
@@ -318,6 +369,7 @@ function loadSpecAndTarget(record: {
   return {
     spec,
     target: {
+      id: row?.id,
       baseUrl,
       viewport: readViewport(row?.viewport),
       timezone: row?.timezone ?? process.env.TARGET_TZ ?? "Africa/Lagos",
@@ -326,6 +378,7 @@ function loadSpecAndTarget(record: {
         DEFAULT_SELECTOR_PREFERENCE,
       ),
       waitStrategy: row?.waitStrategy ?? "load",
+      loginRecipe: row?.loginRecipe ?? {},
     },
   };
 }

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { CasePrompt } from "@witnessai/schema";
+import type { CasePrompt, RedactedLoginRecipe } from "@witnessai/schema";
 import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
 import { rememberProduct } from "@/lib/recents";
 
@@ -21,6 +21,7 @@ type Product = {
   id: string;
   name: string;
   baseUrl: string;
+  loginRecipe: RedactedLoginRecipe | null;
   cases: ProductCase[];
 };
 
@@ -138,11 +139,11 @@ async function postCases(productId: string, body: unknown) {
   return data.id ? [data.id] : [];
 }
 
-async function patchCase(caseId: string, prompt: CasePrompt) {
+async function patchCase(caseId: string, prompt: CasePrompt, sourceEnglish?: string) {
   const response = await fetch(`/api/cases/${caseId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(prompt),
+    body: JSON.stringify({ prompt, sourceEnglish }),
   });
   const data = (await response.json()) as { id?: string; error?: string };
   if (!response.ok) {
@@ -162,6 +163,7 @@ export function Workbench({ productId }: { productId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<CasePrompt>(emptyPrompt("/"));
+  const [sourceEnglish, setSourceEnglish] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadProduct = useCallback(async () => {
@@ -207,6 +209,7 @@ export function Workbench({ productId }: { productId: string }) {
     }
     if (selectedCase) {
       setDraft(copyPrompt(selectedCase.prompt));
+      setSourceEnglish(selectedCase.sourceEnglish);
     }
   }, [selectedCase?.id, selection?.kind]);
 
@@ -253,13 +256,10 @@ export function Workbench({ productId }: { productId: string }) {
     setBusy(true);
     setError(null);
     try {
-      const existingId =
-        selection && "caseId" in selection && selection.kind !== "new-case"
-          ? selection.caseId
-          : null;
+      const existingId = selection && selection.kind !== "new-case" ? selection.caseId : null;
       const id = existingId
-        ? await patchCase(existingId, draft)
-        : (await postCases(productId, draft))[0];
+        ? await patchCase(existingId, draft, sourceEnglish)
+        : (await postCases(productId, { prompt: draft, sourceEnglish }))[0];
       await loadProduct();
       if (id) {
         setSelection({ kind: "case", caseId: id });
@@ -332,6 +332,7 @@ export function Workbench({ productId }: { productId: string }) {
       setSelection(next ? { kind: "case", caseId: next.id } : { kind: "new-case" });
       if (!next) {
         setDraft(emptyPrompt("/"));
+        setSourceEnglish("");
       }
       setTab("case");
     } catch (err: unknown) {
@@ -387,6 +388,14 @@ export function Workbench({ productId }: { productId: string }) {
           ) : null}
         </div>
         <div className="flex items-center gap-2">
+          {product ? (
+            <LoginPanel
+              product={product}
+              busy={busy}
+              onSaved={(next) => setProduct(next)}
+              onError={setError}
+            />
+          ) : null}
           {selectedCase ? (
             <>
               <button
@@ -428,6 +437,7 @@ export function Workbench({ productId }: { productId: string }) {
                 className="text-[11px] text-zinc-400 hover:text-zinc-200"
                 onClick={() => {
                   setDraft(emptyPrompt("/"));
+                  setSourceEnglish("");
                   setSelection({ kind: "new-case" });
                   setTab("case");
                   setRun(null);
@@ -470,7 +480,7 @@ export function Workbench({ productId }: { productId: string }) {
               <p className="px-3 py-2 text-xs text-zinc-500">Loading…</p>
             ) : product.cases.length === 0 ? (
               <p className="px-3 py-2 text-xs text-zinc-500">
-                No cases yet. Add one, upload a CSV, or parse the sample.
+                No cases yet. Paste English, add a case, or upload a CSV.
               </p>
             ) : (
               product.cases.map((testCase) => (
@@ -483,6 +493,7 @@ export function Workbench({ productId }: { productId: string }) {
                     metaClass={statusTone(testCase.status)}
                     onClick={() => {
                       setDraft(copyPrompt(testCase.prompt));
+                      setSourceEnglish(testCase.sourceEnglish);
                       setSelection({ kind: "case", caseId: testCase.id });
                       setTab("case");
                       setRun(null);
@@ -573,6 +584,8 @@ export function Workbench({ productId }: { productId: string }) {
                 testCase={selectedCase}
                 draft={draft}
                 setDraft={setDraft}
+                sourceEnglish={sourceEnglish}
+                setSourceEnglish={setSourceEnglish}
                 busy={busy}
                 onSaveCase={() => void saveCase()}
               />
@@ -601,6 +614,8 @@ function CasePane({
   testCase,
   draft,
   setDraft,
+  sourceEnglish,
+  setSourceEnglish,
   busy,
   onSaveCase,
 }: {
@@ -609,25 +624,86 @@ function CasePane({
   testCase: ProductCase | null;
   draft: CasePrompt;
   setDraft: (prompt: CasePrompt) => void;
+  sourceEnglish: string;
+  setSourceEnglish: (value: string) => void;
   busy: boolean;
   onSaveCase: () => void;
 }) {
+  const [parseError, setParseError] = useState<string | null>(null);
+  const [parsing, setParsing] = useState(false);
+
+  async function turnIntoSteps() {
+    if (!product) {
+      return;
+    }
+    setParsing(true);
+    setParseError(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}/cases/parse`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ english: sourceEnglish }),
+      });
+      const data = (await response.json()) as { prompt?: CasePrompt; error?: string };
+      if (!response.ok || !data.prompt) {
+        throw new Error(data.error ?? "Could not turn that English into steps");
+      }
+      setDraft(ensureStepIds(data.prompt));
+    } catch (err: unknown) {
+      setParseError(err instanceof Error ? err.message : "Could not parse English");
+    } finally {
+      setParsing(false);
+    }
+  }
+
   if (selection?.kind === "new-case" || testCase) {
     return (
-      <CaseForm
-        prompt={draft}
-        onChange={setDraft}
-        onSubmit={onSaveCase}
-        busy={busy}
-        submitLabel={testCase ? "Save changes" : "Save case"}
-      />
+      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold tracking-wider text-zinc-500 uppercase">
+              English
+            </h2>
+            <button
+              type="button"
+              disabled={busy || parsing || !sourceEnglish.trim()}
+              onClick={() => void turnIntoSteps()}
+              className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+            >
+              {parsing ? "Parsing…" : "Turn into steps"}
+            </button>
+          </div>
+          <p className="text-xs text-zinc-500">
+            Paste the case in English, then review the What / When / Where steps before saving.
+          </p>
+          <textarea
+            value={sourceEnglish}
+            onChange={(event) => setSourceEnglish(event.target.value)}
+            rows={8}
+            placeholder={"Case: Schedule a virtual viewing\nWhere: /crm/viewings\nWhen: logged-in admin\nWhat:\n  1. Open /crm/viewings\n  2. Submit\nExpect:\n  - Dashboard"}
+            className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500"
+          />
+          {parseError ? (
+            <p className="text-xs text-red-300" role="alert">
+              {parseError}
+            </p>
+          ) : null}
+        </section>
+        <CaseForm
+          prompt={draft}
+          onChange={setDraft}
+          onSubmit={onSaveCase}
+          busy={busy}
+          submitLabel={testCase ? "Save changes" : "Save case"}
+        />
+      </div>
     );
   }
 
   return (
     <EmptyState
       title={product ? product.name : "Product"}
-      body="Select a test case, add one with What / When / Where, or parse a CSV into this product only."
+      body="Paste English, add a What / When / Where case, or parse a CSV into this product only."
     >
       <a
         href="/api/fixtures/sample-cases"
@@ -840,6 +916,161 @@ function VideoPane({
       title={running ? "Recording after the run" : "No video yet"}
       body="Video is generated when Playwright finishes the session. Stay on Browser while the test runs."
     />
+  );
+}
+
+function loginStatus(recipe: RedactedLoginRecipe | null) {
+  if (!recipe) {
+    return { label: "Not configured", tone: "text-zinc-500" };
+  }
+  if (recipe.storageStateReady) {
+    return { label: "Session saved", tone: "text-emerald-400" };
+  }
+  if (recipe.hasPassword || recipe.kind === "credentials") {
+    return { label: "Credentials saved", tone: "text-amber-300" };
+  }
+  return { label: "Not configured", tone: "text-zinc-500" };
+}
+
+function LoginPanel({
+  product,
+  busy,
+  onSaved,
+  onError,
+}: {
+  product: Product;
+  busy: boolean;
+  onSaved: (product: Product) => void;
+  onError: (message: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const recipe = product.loginRecipe;
+  const [loginUrl, setLoginUrl] = useState(recipe?.loginUrl ?? "/login");
+  const [username, setUsername] = useState(recipe?.username ?? "");
+  const [password, setPassword] = useState("");
+  const [successSelector, setSuccessSelector] = useState(recipe?.successSelector ?? "");
+  const status = loginStatus(recipe);
+
+  useEffect(() => {
+    setLoginUrl(recipe?.loginUrl ?? "/login");
+    setUsername(recipe?.username ?? "");
+    setPassword("");
+    setSuccessSelector(recipe?.successSelector ?? "");
+  }, [product.id, recipe?.loginUrl, recipe?.username, recipe?.successSelector]);
+
+  async function saveLogin() {
+    setSaving(true);
+    onError(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          loginRecipe: {
+            kind: "credentials",
+            loginUrl,
+            username,
+            ...(password ? { password } : {}),
+            ...(successSelector.trim() ? { successSelector: successSelector.trim() } : {}),
+          },
+        }),
+      });
+      const data = (await response.json()) as Product & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not save login");
+      }
+      onSaved(data);
+      setPassword("");
+      setOpen(false);
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : "Could not save login");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => setOpen((current) => !current)}
+        className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+      >
+        Login
+        <span className={`ml-2 ${status.tone}`}>{status.label}</span>
+      </button>
+      {open ? (
+        <form
+          className="absolute right-0 z-20 mt-2 w-80 rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveLogin();
+          }}
+        >
+          <p className="mb-2 text-[11px] text-zinc-500">
+            Sign in once. Later runs reuse the saved browser session.
+          </p>
+          <label className="mb-2 flex flex-col gap-1">
+            <span className="text-[11px] text-zinc-500">Login URL</span>
+            <input
+              required
+              value={loginUrl}
+              onChange={(event) => setLoginUrl(event.target.value)}
+              placeholder="/login"
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            />
+          </label>
+          <label className="mb-2 flex flex-col gap-1">
+            <span className="text-[11px] text-zinc-500">Username</span>
+            <input
+              required
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              placeholder="owner@example.com"
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            />
+          </label>
+          <label className="mb-2 flex flex-col gap-1">
+            <span className="text-[11px] text-zinc-500">Password</span>
+            <input
+              type="password"
+              required={!recipe?.hasPassword}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder={recipe?.hasPassword ? "Leave blank to keep current" : "Password"}
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            />
+          </label>
+          <label className="mb-3 flex flex-col gap-1">
+            <span className="text-[11px] text-zinc-500">Success selector (optional)</span>
+            <input
+              value={successSelector}
+              onChange={(event) => setSuccessSelector(event.target.value)}
+              placeholder="text=Dashboard"
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+              onClick={() => setOpen(false)}
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-900 disabled:opacity-40"
+            >
+              {saving ? "Saving…" : "Save login"}
+            </button>
+          </div>
+        </form>
+      ) : null}
+    </div>
   );
 }
 

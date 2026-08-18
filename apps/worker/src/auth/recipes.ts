@@ -1,19 +1,185 @@
-/**
- * Login recipes (storageState default, cookie / magicUrl plugins).
- * Not used by the week-1 hello-run.
- */
-export type LoginRecipe =
-  | { kind: "storageState"; storageStateKey: string }
-  | { kind: "cookie"; cookies: Array<{ name: string; value: string; domain: string }> }
-  | { kind: "magicUrl"; url: string }
-  | {
-      kind: "credentials";
-      loginUrl: string;
-      username: string;
-      password: string;
-      successSelector?: string;
-    };
+import { prisma } from "@witnessai/db";
+import {
+  parseLoginRecipe,
+  type LoginRecipe,
+} from "@witnessai/schema";
+import type { BrowserContext, BrowserContextOptions, Page } from "playwright";
+import { resolveLocator } from "../locators.js";
+import { downloadJson, uploadJson } from "../s3.js";
+import { resolveTargetUrl } from "../urls.js";
 
-export async function applyLoginRecipe(_recipe: LoginRecipe): Promise<void> {
-  throw new Error("Target login recipes are not implemented in the hello-run stub.");
+export type { LoginRecipe };
+
+const USERNAME_LABELS = ["Email", "Username", "User name", "email", "username", "user"];
+const PASSWORD_LABELS = ["Password", "password"];
+const SUBMIT_LABELS = ["Sign in", "Log in", "Login", "Sign In", "Submit"];
+
+export async function loadStorageState(
+  recipe: LoginRecipe | null,
+): Promise<BrowserContextOptions["storageState"]> {
+  const key = storageStateKeyOf(recipe);
+  if (!key) {
+    return undefined;
+  }
+  try {
+    return await downloadJson<Exclude<BrowserContextOptions["storageState"], string | undefined>>(key);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function applyLoginRecipe(
+  page: Page,
+  context: BrowserContext,
+  recipe: LoginRecipe,
+  target: { id: string; baseUrl: string; selectorPreference: string[] },
+): Promise<void> {
+  if (recipe.kind === "cookie" || recipe.kind === "magicUrl") {
+    throw new Error(`Login recipe kind "${recipe.kind}" is not implemented`);
+  }
+  if (recipe.kind !== "credentials") {
+    throw new Error("Credentials are required to sign in to this product");
+  }
+
+  await loginWithCredentials(page, recipe, target);
+  await persistStorageState(context, recipe, target.id);
+}
+
+export async function persistStorageState(
+  context: BrowserContext,
+  recipe: LoginRecipe,
+  targetId: string,
+): Promise<string> {
+  const key = `targets/${targetId}/storage-state.json`;
+  const state = await context.storageState();
+  await uploadJson(key, state);
+
+  const next: LoginRecipe =
+    recipe.kind === "credentials"
+      ? { ...recipe, storageStateKey: key }
+      : { kind: "storageState", storageStateKey: key };
+
+  await prisma.target.update({
+    where: { id: targetId },
+    data: { loginRecipe: next },
+  });
+
+  return key;
+}
+
+export async function sessionLooksStale(
+  page: Page,
+  recipe: LoginRecipe,
+  baseUrl: string,
+): Promise<boolean> {
+  if (recipe.kind === "credentials" && recipe.successSelector) {
+    const visible = await page
+      .locator(recipe.successSelector)
+      .first()
+      .isVisible()
+      .catch(() => false);
+    if (visible) {
+      return false;
+    }
+  }
+
+  const loginUrl = loginUrlOf(recipe, baseUrl);
+  if (!loginUrl) {
+    return false;
+  }
+
+  try {
+    const current = new URL(page.url());
+    const login = new URL(loginUrl);
+    return current.origin === login.origin && current.pathname === login.pathname;
+  } catch {
+    return /\/login\b/i.test(page.url());
+  }
+}
+
+export function recipeFromUnknown(value: unknown): LoginRecipe | null {
+  return parseLoginRecipe(value);
+}
+
+function storageStateKeyOf(recipe: LoginRecipe | null): string | undefined {
+  if (!recipe) {
+    return undefined;
+  }
+  if (recipe.kind === "credentials" || recipe.kind === "storageState") {
+    return recipe.storageStateKey;
+  }
+  return undefined;
+}
+
+function loginUrlOf(recipe: LoginRecipe, baseUrl: string): string | null {
+  if (recipe.kind !== "credentials") {
+    return null;
+  }
+  return resolveTargetUrl(baseUrl, recipe.loginUrl);
+}
+
+async function loginWithCredentials(
+  page: Page,
+  recipe: Extract<LoginRecipe, { kind: "credentials" }>,
+  target: { baseUrl: string; selectorPreference: string[] },
+) {
+  const loginUrl = resolveTargetUrl(target.baseUrl, recipe.loginUrl);
+  await page.goto(loginUrl, { waitUntil: "load" });
+  await fillFirstMatch(page, USERNAME_LABELS, recipe.username, target.selectorPreference);
+  await fillFirstMatch(page, PASSWORD_LABELS, recipe.password, target.selectorPreference);
+  await submitLogin(page, target.selectorPreference);
+
+  if (recipe.successSelector) {
+    await page.locator(recipe.successSelector).first().waitFor({ state: "visible", timeout: 15_000 });
+    return;
+  }
+
+  await page.waitForURL((url) => {
+    try {
+      const current = new URL(url);
+      const login = new URL(loginUrl);
+      return current.pathname !== login.pathname;
+    } catch {
+      return url.toString() !== loginUrl;
+    }
+  }, { timeout: 15_000 });
+}
+
+async function fillFirstMatch(
+  page: Page,
+  labels: string[],
+  value: string,
+  preference: string[],
+) {
+  const errors: string[] = [];
+  for (const label of labels) {
+    try {
+      const found = await resolveLocator(page, label, preference, "fill");
+      await found.locator.fill(value);
+      return;
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  throw new Error(`Could not find a login field (${labels.join(", ")})`);
+}
+
+async function submitLogin(page: Page, preference: string[]) {
+  for (const label of SUBMIT_LABELS) {
+    try {
+      const found = await resolveLocator(page, label, preference, "click");
+      await found.locator.click();
+      return;
+    } catch {
+      /* try the next label */
+    }
+  }
+
+  const submit = page.locator('button[type="submit"], input[type="submit"]').first();
+  if (await submit.isVisible().catch(() => false)) {
+    await submit.click();
+    return;
+  }
+
+  await page.keyboard.press("Enter");
 }

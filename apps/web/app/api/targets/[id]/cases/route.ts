@@ -4,10 +4,14 @@ import {
   compilePromptToSpec,
   parseCaseIngest,
   parseUploadedCase,
-  promptToSourceEnglish,
   type CasePrompt,
 } from "@witnessai/schema";
 import { ensureWorkspace } from "@/lib/bootstrap";
+import {
+  readCaseWrite,
+  resolveSourceEnglish,
+  resolveSpecPromptVersion,
+} from "@/lib/case-write";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,20 +29,25 @@ export async function POST(
     }
 
     const contentType = request.headers.get("content-type") ?? "";
-    const prompts = await readPrompts(request, contentType);
+    const writes = await readCaseWrites(request, contentType);
 
     const created = await prisma.$transaction(
-      prompts.map((prompt) => {
-        const spec = compilePromptToSpec(prompt);
+      writes.map((write) => {
+        const spec = compilePromptToSpec(write.prompt);
         return prisma.case.create({
           data: {
             workspaceId: target.workspaceId,
             targetId: target.id,
             title: spec.title,
-            sourceEnglish: promptToSourceEnglish(prompt),
-            prompt,
+            sourceEnglish: resolveSourceEnglish({
+              prompt: write.prompt,
+              incoming: write.sourceEnglish,
+            }),
+            prompt: write.prompt,
             spec,
-            specPromptVersion: "what-when-where.v1",
+            specPromptVersion: resolveSpecPromptVersion({
+              incomingSourceEnglish: write.sourceEnglish,
+            }),
             status: "ready",
           },
         });
@@ -65,17 +74,25 @@ export async function POST(
   }
 }
 
-async function readPrompts(request: Request, contentType: string): Promise<CasePrompt[]> {
+async function readCaseWrites(
+  request: Request,
+  contentType: string,
+): Promise<Array<{ prompt: CasePrompt; sourceEnglish?: string }>> {
   if (contentType.includes("text/csv")) {
-    return parseCaseIngest(await request.text());
+    return parseCaseIngest(await request.text()).map((prompt) => ({ prompt }));
   }
 
   const json: unknown = await request.json();
+  const write = readCaseWrite(json);
+  if (write) {
+    return [write];
+  }
+
   try {
-    return parseCaseIngest(json);
+    return parseCaseIngest(json).map((prompt) => ({ prompt }));
   } catch (ingestError) {
     try {
-      return [parseUploadedCase(json)];
+      return [{ prompt: parseUploadedCase(json) }];
     } catch {
       throw ingestError;
     }

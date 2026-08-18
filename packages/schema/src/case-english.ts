@@ -1,0 +1,360 @@
+import { casePromptSchema, type CasePrompt } from "./case-prompt";
+
+const INTENT_VERBS: Array<{
+  verb: string;
+  intent: CasePrompt["what"]["steps"][number]["intent"];
+}> = [
+  { verb: "navigate", intent: "navigate" },
+  { verb: "open", intent: "navigate" },
+  { verb: "goto", intent: "navigate" },
+  { verb: "go to", intent: "navigate" },
+  { verb: "choose", intent: "choose" },
+  { verb: "select", intent: "choose" },
+  { verb: "pick", intent: "choose" },
+  { verb: "set", intent: "set" },
+  { verb: "fill", intent: "set" },
+  { verb: "type", intent: "set" },
+  { verb: "enter", intent: "set" },
+  { verb: "submit", intent: "submit" },
+  { verb: "save", intent: "submit" },
+  { verb: "click", intent: "click" },
+  { verb: "press", intent: "click" },
+  { verb: "wait", intent: "wait" },
+  { verb: "assert", intent: "assert" },
+];
+
+export function tryParseStructuredEnglish(text: string): CasePrompt | null {
+  try {
+    return parseStructuredEnglish(text);
+  } catch {
+    return null;
+  }
+}
+
+export function parseStructuredEnglish(text: string): CasePrompt {
+  const source = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").trim();
+  if (!source) {
+    throw new Error("Paste an English test case");
+  }
+
+  const { title, where, when, stepLines, expectLines, impliedRoute } = extractSections(source);
+  if (!title) {
+    throw new Error("Structured English needs a Case title");
+  }
+
+  const steps: CasePrompt["what"]["steps"] = [];
+  const expectsFromSteps: string[] = [];
+
+  for (const line of stepLines) {
+    if (looksLikeExpect(line)) {
+      expectsFromSteps.push(stripExpectPrefix(line));
+      continue;
+    }
+    const parsed = parseEnglishSteps(line);
+    steps.push(...parsed);
+  }
+
+  if (steps.length === 0) {
+    throw new Error("Structured English needs at least one step");
+  }
+
+  if (impliedRoute) {
+    for (const step of steps) {
+      if (
+        step.intent === "navigate" &&
+        step.route &&
+        !step.route.startsWith("/") &&
+        !/^https?:\/\//i.test(step.route)
+      ) {
+        step.route = impliedRoute;
+      }
+    }
+  }
+
+  const route =
+    where ||
+    steps.find((step) => step.intent === "navigate" && step.route?.startsWith("/"))?.route ||
+    impliedRoute ||
+    steps.find((step) => step.intent === "navigate")?.route ||
+    "/";
+
+  const whenFields = parseWhen(when);
+  const expects = parseEnglishExpects([...expectLines, ...expectsFromSteps]);
+
+  return casePromptSchema.parse({
+    version: "1",
+    where: { route },
+    when: whenFields,
+    what: {
+      title,
+      steps,
+      expects,
+    },
+  });
+}
+
+function extractSections(text: string) {
+  const lines = text.split("\n");
+  let title = "";
+  let where = "";
+  let when = "";
+  let impliedRoute = "";
+  let mode: "none" | "steps" | "expects" = "none";
+  const stepLines: string[] = [];
+  const expectLines: string[] = [];
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      continue;
+    }
+
+    const pathInLine = trimmed.match(/`(\/[^`]+)`/) ?? trimmed.match(/\s(\/\S+)/);
+    if (pathInLine?.[1] && !impliedRoute) {
+      impliedRoute = pathInLine[1];
+    }
+
+    const caseMatch =
+      trimmed.match(/^(?:#\s*)?(?:case|title):\s*(.+)$/i) ??
+      (!title ? trimmed.match(/^#\s+(.+)$/) : null);
+    if (caseMatch?.[1]) {
+      title = caseMatch[1].trim();
+      mode = "none";
+      continue;
+    }
+
+    const whereMatch = trimmed.match(/^where:\s*(.+)$/i);
+    if (whereMatch?.[1]) {
+      where = whereMatch[1].trim();
+      mode = "none";
+      continue;
+    }
+
+    const whenMatch = trimmed.match(/^(?:when|setup):\s*(.+)$/i);
+    if (whenMatch?.[1]) {
+      when = whenMatch[1].trim();
+      mode = "none";
+      continue;
+    }
+
+    const whatInline = trimmed.match(/^(?:what|steps):\s+(.+)$/i);
+    if (whatInline?.[1]) {
+      mode = "steps";
+      stepLines.push(stripListPrefix(whatInline[1]));
+      continue;
+    }
+
+    if (/^(?:what|steps):\s*$/i.test(trimmed)) {
+      mode = "steps";
+      continue;
+    }
+
+    const expectInline = trimmed.match(/^(?:expect|expects|expected):\s+(.+)$/i);
+    if (expectInline?.[1]) {
+      mode = "expects";
+      expectLines.push(stripListPrefix(expectInline[1]));
+      continue;
+    }
+
+    if (/^(?:expect|expects|expected):\s*$/i.test(trimmed)) {
+      mode = "expects";
+      continue;
+    }
+
+    if (mode === "steps" && isListItem(trimmed)) {
+      stepLines.push(stripListPrefix(trimmed));
+      continue;
+    }
+    if (mode === "expects" && isListItem(trimmed)) {
+      expectLines.push(stripListPrefix(trimmed));
+    }
+  }
+
+  return { title, where, when, stepLines, expectLines, impliedRoute };
+}
+
+function parseEnglishSteps(raw: string): CasePrompt["what"]["steps"] {
+  const cleaned = stripListPrefix(raw);
+  const lower = cleaned.toLowerCase();
+  const match = INTENT_VERBS.find(
+    (item) => lower === item.verb || lower.startsWith(`${item.verb} `),
+  );
+  if (!match) {
+    throw new Error(
+      `Unknown step "${raw}". Start with Open, Click, Choose, Set, Submit, Wait, or Assert.`,
+    );
+  }
+
+  const rest = cleaned.slice(match.verb.length).trim();
+  if (match.intent === "choose") {
+    const parts = rest.split(/\s+and\s+/i).map((part) => part.trim()).filter(Boolean);
+    if (parts.length > 1) {
+      return parts.map((part) => ({ intent: "choose" as const, ...splitTargetValue(part) }));
+    }
+  }
+
+  return [stepFromIntent(match.intent, rest)];
+}
+
+function stepFromIntent(
+  intent: CasePrompt["what"]["steps"][number]["intent"],
+  rest: string,
+): CasePrompt["what"]["steps"][number] {
+  if (intent === "navigate") {
+    const route = rest.match(/https?:\/\/\S+/)?.[0] ?? rest.match(/\/\S*/)?.[0];
+    return { intent, route: route || rest || undefined };
+  }
+  if (intent === "submit") {
+    return { intent, target: rest || undefined };
+  }
+  if (intent === "set" || intent === "choose") {
+    return { intent, ...splitTargetValue(rest) };
+  }
+  if (intent === "wait") {
+    return { intent, target: rest || undefined, value: /^\d+$/.test(rest) ? rest : undefined };
+  }
+  return { intent, target: rest || undefined };
+}
+
+function splitTargetValue(rest: string): { target?: string; value?: string } {
+  if (!rest) {
+    return {};
+  }
+  const eq = rest.split(/\s*=\s*/);
+  if (eq.length >= 2) {
+    return { target: eq[0], value: eq.slice(1).join("=") };
+  }
+  const space = rest.indexOf(" ");
+  if (space === -1) {
+    return { target: rest };
+  }
+  return { target: rest.slice(0, space), value: rest.slice(space + 1) };
+}
+
+function parseWhen(value: string): CasePrompt["when"] {
+  if (!value.trim()) {
+    return { fixtures: [] };
+  }
+
+  const chunks = value
+    .split(/;/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  let persona = "";
+  let timing = "";
+  const fixtureParts: string[] = [];
+
+  if (chunks.length >= 2) {
+    persona = chunks[0] ?? "";
+    if (chunks.length >= 3) {
+      timing = chunks[1] ?? "";
+      fixtureParts.push(...splitComma(chunks.slice(2).join(";")));
+    } else {
+      fixtureParts.push(...splitComma(chunks[1] ?? ""));
+    }
+  } else {
+    for (const item of splitComma(value)) {
+      if (!persona && !looksLikeFixture(item)) {
+        persona = item;
+        continue;
+      }
+      fixtureParts.push(item);
+    }
+  }
+
+  return {
+    persona: persona || undefined,
+    timing: timing || undefined,
+    fixtures: fixtureParts.map(parseFixture),
+  };
+}
+
+function parseFixture(item: string): CasePrompt["when"]["fixtures"][number] {
+  const colon = item.indexOf(":");
+  if (colon > 0) {
+    return { kind: item.slice(0, colon).trim(), label: item.slice(colon + 1).trim() };
+  }
+  const space = item.indexOf(" ");
+  if (space > 0 && looksLikeFixture(item)) {
+    return { kind: item.slice(0, space).trim(), label: item.slice(space + 1).trim() };
+  }
+  return { kind: "data", label: item };
+}
+
+function looksLikeFixture(item: string) {
+  return /^(contact|listing|data|user|record|account|workspace)\b/i.test(item);
+}
+
+function parseEnglishExpects(items: string[]): CasePrompt["what"]["expects"] {
+  const expects: CasePrompt["what"]["expects"] = [];
+  const texts: string[] = [];
+
+  for (const item of items) {
+    const cleaned = stripExpectPrefix(item);
+    const normalized = cleaned.toLowerCase().replace(/[\s-]+/g, "_");
+    if (normalized === "no_js_errors" || normalized === "no_javascript_errors") {
+      expects.push({ kind: "no_js_errors" });
+      continue;
+    }
+    const field = cleaned.match(/^(?:field|input)?\s*(.+?)\s+is\s+(.+)$/i);
+    if (field?.[1] && field[2] && field[1].split(" ").length <= 3) {
+      expects.push({
+        kind: "field_or_text",
+        target: field[1].trim(),
+        value: field[2].trim(),
+      });
+      continue;
+    }
+    const quoted = [...cleaned.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    if (quoted.length > 0) {
+      texts.push(...quoted.filter((item): item is string => Boolean(item)));
+      continue;
+    }
+    const shows = cleaned.match(/\b(?:shows?|sees?|reads?|displays?)\s+(.+)$/i);
+    if (shows?.[1]) {
+      texts.push(
+        ...shows[1]
+          .split(/\s+and\s+/i)
+          .map((part) => part.trim())
+          .filter(Boolean),
+      );
+      continue;
+    }
+    texts.push(cleaned);
+  }
+
+  if (texts.length > 0) {
+    expects.unshift({ kind: "visible_text", texts });
+  }
+  if (expects.length === 0) {
+    expects.push({ kind: "no_js_errors" });
+  }
+  return expects;
+}
+
+function looksLikeExpect(line: string) {
+  return /\b(reads?|shows?|sees?|displays?|expect)\b/i.test(line);
+}
+
+function stripExpectPrefix(line: string) {
+  return line
+    .replace(/^(?:status text|page|row or page|row)\s+/i, "")
+    .replace(/^(?:reads?|shows?|sees?|displays?)\s+/i, "")
+    .replace(/^["']|["']$/g, "")
+    .trim();
+}
+
+function isListItem(line: string) {
+  return /^\d+[.)]\s+/.test(line) || /^[-*]\s+/.test(line);
+}
+
+function stripListPrefix(line: string) {
+  return line.replace(/^\d+[.)]\s+/, "").replace(/^[-*]\s+/, "").trim();
+}
+
+function splitComma(value: string) {
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}

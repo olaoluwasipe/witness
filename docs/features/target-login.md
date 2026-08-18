@@ -1,0 +1,32 @@
+# Target login
+
+## What it does
+
+Lets you save UI login credentials on a product. The Playwright worker signs in once, stores `storageState` in MinIO, and reuses that session on later runs. A dead session falls back to credentials and refreshes the snapshot.
+
+Anonymous / empty personas (including the hello fixture) skip login.
+
+## Who uses it
+
+Anyone running cases against a real web app that requires sign-in.
+
+## How to try it
+
+1. Open a product workbench.
+2. Use **Login** in the header: login URL, username, password, optional success selector.
+3. Save. Status should read **Credentials saved**.
+4. Set the case persona to something other than anonymous (for example `logged-in admin`).
+5. Run the case. After a successful login, status becomes **Session saved**.
+
+APIs never return the raw password.
+
+## Checks
+
+`pnpm --filter @witnessai/schema typecheck`, `pnpm --filter web exec tsc --noEmit`, `pnpm --filter worker exec tsc --noEmit`.
+
+## Known gaps
+
+- One login recipe per product; no multi-persona sessions.
+- `cookie` and `magicUrl` recipes are typed but not implemented.
+- No headed “record login” capture (worker is headless).
+- Credentials live in Postgres JSON (local-dev, not a secret store).
