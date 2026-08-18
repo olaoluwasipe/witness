@@ -109,6 +109,9 @@ function statusTone(status: string) {
   return "text-zinc-500";
 }
 
+const LIVE_RUN_STATUSES = ["queued", "running"];
+const TERMINAL_RUN_STATUSES = ["passed", "failed", "error", "cancelled"];
+
 function stepKind(step: Step) {
   switch (step.actionType) {
     case "goto":
@@ -289,7 +292,7 @@ export function Workbench({ productId }: { productId: string }) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadProduct = useCallback(async () => {
-    const response = await fetch(`/api/targets/${productId}`);
+    const response = await fetch(`/api/targets/${productId}`, { cache: "no-store" });
     if (response.status === 404) {
       throw new Error("Product not found");
     }
@@ -363,7 +366,7 @@ export function Workbench({ productId }: { productId: string }) {
   }, [selectedCase?.id, selection?.kind]);
 
   const poll = useCallback(async (id: string) => {
-    const response = await fetch(`/api/runs/${id}`);
+    const response = await fetch(`/api/runs/${id}`, { cache: "no-store" });
     if (!response.ok) {
       throw new Error("Could not load run");
     }
@@ -381,19 +384,31 @@ export function Workbench({ productId }: { productId: string }) {
     });
   }, [selection, poll]);
 
+  const runId = run?.id;
+  const runStatus = run?.status;
+
   useEffect(() => {
-    if (!run || ["passed", "failed", "error", "cancelled"].includes(run.status)) {
+    if (!runId || !runStatus || TERMINAL_RUN_STATUSES.includes(runStatus)) {
       return;
     }
     const timer = window.setInterval(() => {
-      void poll(run.id).catch((err: unknown) => {
+      void poll(runId).catch((err: unknown) => {
         setError(err instanceof Error ? err.message : "Poll failed");
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [run, poll]);
+  }, [runId, runStatus, poll]);
 
-  const running = Boolean(run && ["queued", "running"].includes(run.status));
+  const previousRunStatus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const wasLive = Boolean(previousRunStatus.current && LIVE_RUN_STATUSES.includes(previousRunStatus.current));
+    previousRunStatus.current = runStatus;
+    if (wasLive && runStatus && TERMINAL_RUN_STATUSES.includes(runStatus)) {
+      void loadProduct().catch(() => undefined);
+    }
+  }, [runId, runStatus, loadProduct]);
+
+  const running = Boolean(runStatus && LIVE_RUN_STATUSES.includes(runStatus));
   const errorCounts = runErrorCounts(run);
   const video = run?.artifacts.find((artifact) => artifact.kind === "video");
   const selectedStep =

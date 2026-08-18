@@ -27,8 +27,13 @@ export async function GET(
     url: publicObjectUrl(artifact.s3Key),
   }));
 
-  return NextResponse.json({
-    ...run,
-    artifacts,
-  });
+  return NextResponse.json(
+    {
+      ...run,
+      artifacts,
+    },
+    {
+      headers: { "Cache-Control": "no-store" },
+    },
+  );
 }
