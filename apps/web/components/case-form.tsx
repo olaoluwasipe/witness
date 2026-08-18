@@ -368,115 +368,135 @@ function StepList({
     onChange(copy);
   }
 
+  function insertAfter(index: number, item: CasePromptStep) {
+    const next = [...steps];
+    next.splice(index + 1, 0, item);
+    onChange(next);
+  }
+
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-zinc-500">
           {disabled ? "Steps" : "Steps · drag to reorder"}
         </span>
-        {disabled ? null : (
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              className={ghostBtn}
-              onClick={() => onChange([...steps, emptyAction()])}
-            >
-              Add step
-            </button>
-            <button
-              type="button"
-              className={ghostBtn}
-              onClick={() => onChange([...steps, emptyBranch()])}
-            >
-              Add If
-            </button>
-          </div>
+        {disabled || steps.length > 0 ? null : (
+          <InsertButtons
+            onAddStep={() => onChange([emptyAction()])}
+            onAddIf={() => onChange([emptyBranch()])}
+          />
         )}
       </div>
       {steps.map((step, index) => (
-        <div
-          key={step.id ?? `${listId}-${index}`}
-          onDragOver={(event) => {
-            if (disabled) {
-              return;
-            }
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "move";
-          }}
-          onDragEnter={(event) => {
-            if (disabled) {
-              return;
-            }
-            event.currentTarget.classList.add("border-zinc-400");
-          }}
-          onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        <div key={step.id ?? `${listId}-${index}`} className="flex flex-col gap-1">
+          <div
+            onDragOver={(event) => {
+              if (disabled) {
+                return;
+              }
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+            }}
+            onDragEnter={(event) => {
+              if (disabled) {
+                return;
+              }
+              event.currentTarget.classList.add("border-zinc-400");
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                event.currentTarget.classList.remove("border-zinc-400");
+              }
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
               event.currentTarget.classList.remove("border-zinc-400");
-            }
-          }}
-          onDrop={(event) => {
-            event.preventDefault();
-            event.currentTarget.classList.remove("border-zinc-400");
-            const payload = event.dataTransfer.getData("text/plain");
-            const [sourceList, fromRaw] = payload.split(":");
-            if (sourceList !== listId) {
-              setDragIndex(null);
-              return;
-            }
-            const from = Number(fromRaw);
-            const source = Number.isFinite(from) ? from : dragIndex;
-            if (source !== null) {
-              onChange(moveStep(steps, source, index));
-            }
-            setDragIndex(null);
-          }}
-          className={`flex gap-2 rounded-md border p-2 ${
-            step.intent === "branch" ? "border-zinc-700 bg-zinc-950/60" : "border-zinc-800"
-          } ${dragIndex === index ? "opacity-50" : ""}`}
-        >
-          {disabled ? null : (
-            <div
-              role="button"
-              tabIndex={0}
-              draggable
-              aria-label={`Drag to reorder step ${index + 1}`}
-              title="Drag to reorder"
-              className="mt-1 flex h-7 w-4 shrink-0 cursor-grab flex-col items-center justify-center self-start text-zinc-600 active:cursor-grabbing"
-              onDragStart={(event) => {
-                event.dataTransfer.effectAllowed = "move";
-                event.dataTransfer.setData("text/plain", `${listId}:${index}`);
-                setDragIndex(index);
-              }}
-              onDragEnd={() => {
+              const payload = event.dataTransfer.getData("text/plain");
+              const [sourceList, fromRaw] = payload.split(":");
+              if (sourceList !== listId) {
                 setDragIndex(null);
-              }}
-            >
-              <span className="grid grid-cols-2 gap-0.5">
-                {Array.from({ length: 6 }, (_, dot) => (
-                  <span key={dot} className="h-0.5 w-0.5 rounded-full bg-zinc-500" />
-                ))}
-              </span>
-            </div>
-          )}
-          {step.intent === "branch" ? (
-            <BranchCard
-              step={step}
-              disabled={disabled}
-              canRemove={steps.length > minCount}
-              onChange={(next) => patch(index, next)}
-              onRemove={() => onChange(steps.filter((_, i) => i !== index))}
-            />
-          ) : (
-            <ActionCard
-              step={step}
-              disabled={disabled}
-              canRemove={steps.length > minCount}
-              onChange={(next) => patch(index, next)}
-              onRemove={() => onChange(steps.filter((_, i) => i !== index))}
+                return;
+              }
+              const from = Number(fromRaw);
+              const source = Number.isFinite(from) ? from : dragIndex;
+              if (source !== null) {
+                onChange(moveStep(steps, source, index));
+              }
+              setDragIndex(null);
+            }}
+            className={`flex gap-2 rounded-md border p-2 ${
+              step.intent === "branch" ? "border-zinc-700 bg-zinc-950/60" : "border-zinc-800"
+            } ${dragIndex === index ? "opacity-50" : ""}`}
+          >
+            {disabled ? null : (
+              <div
+                role="button"
+                tabIndex={0}
+                draggable
+                aria-label={`Drag to reorder step ${index + 1}`}
+                title="Drag to reorder"
+                className="mt-1 flex h-7 w-4 shrink-0 cursor-grab flex-col items-center justify-center self-start text-zinc-600 active:cursor-grabbing"
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("text/plain", `${listId}:${index}`);
+                  setDragIndex(index);
+                }}
+                onDragEnd={() => {
+                  setDragIndex(null);
+                }}
+              >
+                <span className="grid grid-cols-2 gap-0.5">
+                  {Array.from({ length: 6 }, (_, dot) => (
+                    <span key={dot} className="h-0.5 w-0.5 rounded-full bg-zinc-500" />
+                  ))}
+                </span>
+              </div>
+            )}
+            {step.intent === "branch" ? (
+              <BranchCard
+                step={step}
+                disabled={disabled}
+                canRemove={steps.length > minCount}
+                onChange={(next) => patch(index, next)}
+                onRemove={() => onChange(steps.filter((_, i) => i !== index))}
+              />
+            ) : (
+              <ActionCard
+                step={step}
+                disabled={disabled}
+                canRemove={steps.length > minCount}
+                onChange={(next) => patch(index, next)}
+                onRemove={() => onChange(steps.filter((_, i) => i !== index))}
+              />
+            )}
+          </div>
+          {disabled ? null : (
+            <InsertButtons
+              onAddStep={() => insertAfter(index, emptyAction())}
+              onAddIf={() => insertAfter(index, emptyBranch())}
             />
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+function InsertButtons({
+  onAddStep,
+  onAddIf,
+}: {
+  onAddStep: () => void;
+  onAddIf: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 pl-6">
+      <button type="button" className={ghostBtn} onClick={onAddStep}>
+        Add step
+      </button>
+      <button type="button" className={ghostBtn} onClick={onAddIf}>
+        Add If
+      </button>
     </div>
   );
 }

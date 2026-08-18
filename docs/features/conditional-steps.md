@@ -15,7 +15,7 @@ Anyone whose app has optional UI (cookie banners, empty states) or a flowchart (
 
 **Guarded step:** in the case form, set a step to **if visible** or **unless visible** and the text to look for.
 
-**If block:** **Add If**, fill the check, and add steps under **Yes** and **No**. Nested **Add If** is allowed.
+**If block:** **Add If** under any step (or on an empty list), fill the check, and add steps under **Yes** and **No**. Nested **Add If** is allowed. Each row inserts the next step or If immediately after it.
 
 Or paste English:
 
