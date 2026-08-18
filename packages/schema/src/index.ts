@@ -11,13 +11,18 @@ export {
   targetKindSchema,
   parseTargetKind,
   splitTargetKind,
+  targetKindDef,
   TARGET_KINDS,
+  TARGET_KIND_DEFS,
+  TARGET_KIND_GROUPS,
   type CaseSpec,
   type CaseSpecActionStep,
   type CaseSpecBranchStep,
   type CaseSpecStep,
   type StepGuard,
   type TargetKind,
+  type TargetKindDef,
+  type TargetKindGroup,
 } from "./case-spec";
 export {
   casePromptSchema,

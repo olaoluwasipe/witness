@@ -1,5 +1,5 @@
 import type { Locator, Page } from "playwright";
-import type { TargetKind } from "@witnessai/schema";
+import { targetKindDef, type TargetKind } from "@witnessai/schema";
 
 export const DEFAULT_SELECTOR_PREFERENCE = [
   "data-testid",
@@ -37,7 +37,7 @@ export async function resolveLocator(
   for (const attempt of attempts) {
     const locator = attempt.locator.first();
     if (await locator.isVisible().catch(() => false)) {
-      return { locator, selector: attempt.name, candidates };
+      return finish({ locator, selector: attempt.name, candidates }, kind);
     }
   }
 
@@ -60,18 +60,39 @@ export async function resolveLocator(
   for (const attempt of attempts) {
     const locator = attempt.locator.first();
     if (await locator.isVisible().catch(() => false)) {
-      return { locator, selector: attempt.name, candidates };
+      return finish({ locator, selector: attempt.name, candidates }, kind);
     }
   }
 
-  return {
-    locator: combined.first(),
-    selector: candidates[0] ?? label,
-    candidates,
-  };
+  return finish(
+    {
+      locator: combined.first(),
+      selector: candidates[0] ?? label,
+      candidates,
+    },
+    kind,
+  );
 }
 
-function effectiveKind(kind: TargetKind, mode: LocateMode): TargetKind {
+function finish(found: ResolvedLocator, kind: TargetKind): ResolvedLocator {
+  return { ...found, locator: applyRelative(found.locator, kind) };
+}
+
+function applyRelative(locator: Locator, kind: TargetKind): Locator {
+  const relative = targetKindDef(kind).relative;
+  if (relative === "parent") {
+    return locator.locator("xpath=..");
+  }
+  if (relative === "child") {
+    return locator.locator(":scope > *").first();
+  }
+  return locator;
+}
+
+function lookupKind(kind: TargetKind, mode: LocateMode): TargetKind {
+  if (targetKindDef(kind).relative) {
+    return "any";
+  }
   if (kind !== "any") {
     return kind;
   }
@@ -85,7 +106,7 @@ function buildAttempts(
   mode: LocateMode,
   kind: TargetKind,
 ): Attempt[] {
-  const resolved = effectiveKind(kind, mode);
+  const resolved = lookupKind(kind, mode);
   const order = preference.length > 0 ? preference : DEFAULT_SELECTOR_PREFERENCE;
   const attempts: Attempt[] = [];
 
@@ -141,82 +162,53 @@ function buildAttempts(
 }
 
 function ariaAttempts(page: Page, target: string, kind: TargetKind, mode: LocateMode): Attempt[] {
-  switch (kind) {
-    case "textbox":
-      return [
-        {
-          name: `getByLabel(${target})`,
-          locator: page.getByLabel(target, { exact: false }),
-        },
-        {
-          name: `getByPlaceholder(${target})`,
-          locator: page.getByPlaceholder(target, { exact: false }),
-        },
-        {
-          name: `getByRole(textbox, ${target})`,
-          locator: page.getByRole("textbox", { name: target, exact: false }),
-        },
-        {
-          name: `getByRole(searchbox, ${target})`,
-          locator: page.getByRole("searchbox", { name: target, exact: false }),
-        },
-        ...idAttempts(page, target),
-      ];
-    case "button":
-      return [
-        {
-          name: `getByRole(button, ${target})`,
-          locator: page.getByRole("button", { name: target, exact: false }),
-        },
-        {
-          name: `getByRole(menuitem, ${target})`,
-          locator: page.getByRole("menuitem", { name: target, exact: false }),
-        },
-        {
-          name: `getByLabel(${target})`,
-          locator: page.getByLabel(target, { exact: false }),
-        },
-        ...idAttempts(page, target),
-      ];
-    case "link":
-      return [
-        {
-          name: `getByRole(link, ${target})`,
-          locator: page.getByRole("link", { name: target, exact: false }),
-        },
-        ...idAttempts(page, target),
-      ];
-    case "checkbox":
-      return [
-        {
-          name: `getByRole(checkbox, ${target})`,
-          locator: page.getByRole("checkbox", { name: target, exact: false }),
-        },
-        {
-          name: `getByLabel(${target})`,
-          locator: page.getByLabel(target, { exact: false }),
-        },
-        ...idAttempts(page, target),
-      ];
-    case "select":
-      return [
-        {
-          name: `getByLabel(${target})`,
-          locator: page.getByLabel(target, { exact: false }),
-        },
-        {
-          name: `getByRole(combobox, ${target})`,
-          locator: page.getByRole("combobox", { name: target, exact: false }),
-        },
-        {
-          name: `select[name="${escapeAttr(target)}"]`,
-          locator: page.locator(`select[name="${escapeAttr(target)}" i]`),
-        },
-        ...idAttempts(page, target),
-      ];
-    default:
-      return mixedAriaAttempts(page, target, mode);
+  const def = targetKindDef(kind);
+  if (kind === "any" || def.relative) {
+    return mixedAriaAttempts(page, target, mode);
   }
+
+  const attempts: Attempt[] = [];
+  if (def.labeled) {
+    attempts.push({
+      name: `getByLabel(${target})`,
+      locator: page.getByLabel(target, { exact: false }),
+    });
+  }
+  if (def.placeholder) {
+    attempts.push({
+      name: `getByPlaceholder(${target})`,
+      locator: page.getByPlaceholder(target, { exact: false }),
+    });
+  }
+  if (def.alt) {
+    attempts.push({
+      name: `getByAltText(${target})`,
+      locator: page.getByAltText(target, { exact: false }),
+    });
+  }
+  for (const role of def.roles ?? []) {
+    const options: { name: string; exact: boolean; level?: number } = {
+      name: target,
+      exact: false,
+    };
+    if (def.headingLevel) {
+      options.level = def.headingLevel;
+    }
+    attempts.push({
+      name: def.headingLevel
+        ? `getByRole(${role}[level=${def.headingLevel}], ${target})`
+        : `getByRole(${role}, ${target})`,
+      locator: page.getByRole(role as Parameters<Page["getByRole"]>[0], options),
+    });
+  }
+  if (def.css && !def.labeled) {
+    attempts.push({
+      name: `${def.css}:has-text(${target})`,
+      locator: page.locator(def.css).filter({ hasText: target }),
+    });
+  }
+  attempts.push(...idAttempts(page, target));
+  return attempts;
 }
 
 function mixedAriaAttempts(page: Page, target: string, mode: LocateMode): Attempt[] {
@@ -284,20 +276,11 @@ function idAttempts(page: Page, target: string): Attempt[] {
 }
 
 function narrow(page: Page, locator: Locator, kind: TargetKind): Locator {
-  switch (kind) {
-    case "textbox":
-      return locator.and(page.locator('input, textarea, [contenteditable="true"]'));
-    case "button":
-      return locator.and(page.locator('button, [role="button"], input[type="submit"], input[type="button"]'));
-    case "link":
-      return locator.and(page.locator("a, [role='link']"));
-    case "checkbox":
-      return locator.and(page.locator('input[type="checkbox"], [role="checkbox"]'));
-    case "select":
-      return locator.and(page.locator('select, [role="combobox"]'));
-    default:
-      return locator;
+  const css = targetKindDef(kind).css;
+  if (!css) {
+    return locator;
   }
+  return locator.and(page.locator(css));
 }
 
 function looksLikeSelector(target: string) {

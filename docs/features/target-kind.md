@@ -2,20 +2,28 @@
 
 ## What it does
 
-Each step can say **what kind of element** the target is (`any`, `textbox`, `button`, `link`, `checkbox`, `select`, `text`) so a label like Email does not steal the match from `id="email"`. `set` defaults to textbox, `choose` to select, `submit` to button. Locators then use label, placeholder, role, id, and name — not visible text — unless you pick `text`.
+Each step can say **what kind of element** the target is so a label like Email does not steal the match from `id="email"`. The **as** field is a searchable combobox grouped into Common, Form, Text, Structure, and Relative.
+
+`set` still defaults to textbox, `choose` to select, `submit` to button. Locators then use label, placeholder, role, id, and name — not visible text — unless you pick `text`.
+
+Relative kinds:
+
+- **parent** — find the named target, then use its parent node
+- **child** (alias `children`) — find the named target, then use its first element child
 
 ## Who uses it
 
-Anyone whose page has a label and a field that share similar words (Email / `#email`).
+Anyone whose page has a label and a field that share similar words (Email / `#email`), or who needs a heading, input, select, or a parent/child of a known node.
 
 ## How to try it
 
 1. Open a case with a `set` on an email field.
-2. Leave **as** on `any` (set still treats it as a textbox) or choose **textbox**.
+2. Leave **as** on `any` (set still treats it as a textbox) or type `input` / `textbox` in the combobox.
 3. Target `Email` or `email`. Run. The input should fill, not the label.
-4. To click a label on purpose, set **as** to `text`.
+4. To click a label on purpose, set **as** to `text` or `label`.
+5. Type `h1` to click a heading, or `parent` / `child` after targeting a known node.
 
-English: `set Email as textbox user@example.com`. `#email` in the target box still works as a CSS selector.
+English: `set Email as input user@example.com`, `click Welcome as h1`, `click Card as parent`. `#email` in the target box still works as a CSS selector.
 
 ## Checks
 
@@ -23,5 +31,6 @@ English: `set Email as textbox user@example.com`. `#email` in the target box sti
 
 ## Known gaps
 
-- English does not yet infer kind from “the Email field”; use `as textbox` or the form.
+- English does not yet infer kind from “the Email field”; use `as input` or the form.
 - `any` + `click` still tries visible text last, so an unscoped click on Email can hit the label.
+- Relative kinds are not combined with another kind in one step (`as input` plus parent); pick parent/child after matching the name, or use a CSS selector.

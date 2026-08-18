@@ -1,4 +1,18 @@
 import { z } from "zod";
+import { targetKindSchema } from "./target-kind";
+
+export {
+  TARGET_KIND_DEFS,
+  TARGET_KIND_GROUPS,
+  TARGET_KINDS,
+  parseTargetKind,
+  splitTargetKind,
+  targetKindDef,
+  targetKindSchema,
+  type TargetKind,
+  type TargetKindDef,
+  type TargetKindGroup,
+} from "./target-kind";
 
 export const caseFixtureSchema = z.object({
   kind: z.string(),
@@ -33,57 +47,6 @@ export const stepGuardSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type StepGuard = z.infer<typeof stepGuardSchema>;
-
-export const TARGET_KINDS = [
-  "any",
-  "textbox",
-  "button",
-  "link",
-  "checkbox",
-  "select",
-  "text",
-] as const;
-
-export const targetKindSchema = z.enum(TARGET_KINDS);
-
-export type TargetKind = z.infer<typeof targetKindSchema>;
-
-const TARGET_KIND_ALIASES: Record<string, TargetKind> = {
-  any: "any",
-  textbox: "textbox",
-  input: "textbox",
-  field: "textbox",
-  button: "button",
-  link: "link",
-  checkbox: "checkbox",
-  select: "select",
-  dropdown: "select",
-  combobox: "select",
-  text: "text",
-};
-
-export function parseTargetKind(value: string | undefined): TargetKind | undefined {
-  if (!value) {
-    return undefined;
-  }
-  return TARGET_KIND_ALIASES[value.trim().toLowerCase()];
-}
-
-export function splitTargetKind(rest: string): { rest: string; as?: TargetKind } {
-  const match = rest.match(/\s+as\s+(\w+)\s*(?==|$)/i);
-  const token = match?.[1];
-  if (!match || match.index === undefined || !token) {
-    return { rest };
-  }
-  const kind = parseTargetKind(token);
-  if (!kind) {
-    return { rest };
-  }
-  const before = rest.slice(0, match.index).trim();
-  const after = rest.slice(match.index + match[0].length).trim();
-  const next = [before, after].filter(Boolean).join(" ");
-  return kind === "any" ? { rest: next } : { rest: next, as: kind };
-}
 
 export const caseSpecActionStepSchema = z.object({
   id: z.string(),
