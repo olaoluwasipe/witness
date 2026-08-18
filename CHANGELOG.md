@@ -10,6 +10,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **If / Yes / No blocks** — a flowchart section runs one arm of nested steps when text is on the page; per-step `if` / `unless` guards stay.
 - **Conditional steps** — `if` / `unless` guards skip a step when text is missing (or present). Otherwise is the opposite guard on the next step.
 - **Target login** — save credentials on a product; the worker reuses Playwright `storageState` on later runs.
 - **Paste a case** — English becomes a reviewed What/When/Where prompt; structured fixture prose parses offline, free-form uses `parse.v1`.

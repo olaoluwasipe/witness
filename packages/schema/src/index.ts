@@ -1,6 +1,7 @@
 export {
   activeGuard,
   collapseSpace,
+  isBranchStep,
   isOpenConditional,
   caseSpecSchema,
   guardLabel,
@@ -8,6 +9,9 @@ export {
   splitGuardPrefix,
   stepGuardSchema,
   type CaseSpec,
+  type CaseSpecActionStep,
+  type CaseSpecBranchStep,
+  type CaseSpecStep,
   type StepGuard,
 } from "./case-spec";
 export {
@@ -17,6 +21,9 @@ export {
   promptToSourceEnglish,
   specToPrompt,
   type CasePrompt,
+  type CasePromptActionStep,
+  type CasePromptBranchStep,
+  type CasePromptStep,
 } from "./case-prompt";
 export {
   SAMPLE_CASES_CSV,

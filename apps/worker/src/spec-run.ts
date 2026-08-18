@@ -9,8 +9,12 @@ import {
   parseLoginRecipe,
   activeGuard,
   collapseSpace,
+  guardLabel,
+  isBranchStep,
   traceSchema,
   type CaseSpec,
+  type CaseSpecActionStep,
+  type CaseSpecStep,
   type StepGuard,
   type Trace,
   type TraceAction,
@@ -137,6 +141,8 @@ export async function runSpec(runId: string) {
     if (!page || !context) {
       throw new Error("Browser was not created");
     }
+    const sessionPage = page;
+    const sessionContext = context;
 
     page.on("console", (message) => {
       if (message.type() === "error") {
@@ -167,91 +173,172 @@ export async function runSpec(runId: string) {
       }
     });
 
-    for (const step of spec.steps) {
-      const index = actions.length;
-      const started = Date.now();
-      try {
-        if (!(await shouldRunStep(page, step, target))) {
-          const screenshot = await captureScreenshot(page, workDir, runId, index).catch(
+    const skipSteps = (steps: CaseSpecStep[]) => {
+      for (const step of steps) {
+        if (isBranchStep(step)) {
+          actions.push(
+            makeAction({
+              index: actions.length,
+              type: "wait",
+              caseStepId: step.id,
+              started: Date.now(),
+              url: sessionPage.url(),
+              selector: null,
+              candidates: [],
+              value: guardLabel(step.check),
+              screenshot: null,
+              ok: true,
+              skipped: true,
+              error: "skipped",
+            }),
+          );
+          skipSteps(step.then);
+          skipSteps(step.else);
+          continue;
+        }
+        actions.push(
+          makeAction({
+            index: actions.length,
+            type: actionTypeFor(step.intent),
+            caseStepId: step.id,
+            started: Date.now(),
+            url: sessionPage.url(),
+            selector: step.target ?? step.route ?? null,
+            candidates: [],
+            value: step.value ?? null,
+            screenshot: null,
+            ok: true,
+            skipped: true,
+            error: "skipped",
+          }),
+        );
+      }
+    };
+
+    const runSteps = async (steps: CaseSpecStep[]): Promise<boolean> => {
+      for (const step of steps) {
+        if (isBranchStep(step)) {
+          const index = actions.length;
+          const started = Date.now();
+          const check = activeGuard(step.check);
+          const matched = check ? await guardMatches(sessionPage, check, target) : false;
+          const screenshot = await captureScreenshot(sessionPage, workDir, runId, index).catch(
             () => null,
           );
+          actions.push(
+            makeAction({
+              index,
+              type: "wait",
+              caseStepId: step.id,
+              started,
+              url: sessionPage.url(),
+              selector: null,
+              candidates: [],
+              value: `${guardLabel(step.check)} (${matched ? "yes" : "no"})`,
+              screenshot,
+              ok: true,
+              skipped: false,
+              error: null,
+            }),
+          );
+          const chosen = matched ? step.then : step.else;
+          const unused = matched ? step.else : step.then;
+          const ok = await runSteps(chosen);
+          skipSteps(unused);
+          if (!ok) {
+            return false;
+          }
+          continue;
+        }
+
+        const index = actions.length;
+        const started = Date.now();
+        try {
+          if (!(await shouldRunStep(sessionPage, step, target))) {
+            const screenshot = await captureScreenshot(sessionPage, workDir, runId, index).catch(
+              () => null,
+            );
+            actions.push(
+              makeAction({
+                index,
+                type: actionTypeFor(step.intent),
+                caseStepId: step.id,
+                started,
+                url: sessionPage.url(),
+                selector: step.target ?? step.route ?? null,
+                candidates: [],
+                value: step.value ?? null,
+                screenshot,
+                ok: true,
+                skipped: true,
+                error: "skipped",
+              }),
+            );
+            continue;
+          }
+          let result = await executeStep(sessionPage, step, target);
+          if (
+            step.intent === "navigate" &&
+            shouldLogin &&
+            recipe &&
+            target.id &&
+            !signedInWithCredentials &&
+            (await sessionLooksStale(sessionPage, recipe, target.baseUrl))
+          ) {
+            await applyLoginRecipe(sessionPage, sessionContext, recipe, {
+              id: target.id,
+              baseUrl: target.baseUrl,
+              selectorPreference: target.selectorPreference,
+            });
+            signedInWithCredentials = true;
+            result = await executeStep(sessionPage, step, target);
+          } else if (signedInWithCredentials && recipe && target.id && step.intent === "navigate") {
+            await persistStorageState(sessionContext, recipe, target.id).catch(() => undefined);
+          }
+          await pause(STEP_DWELL_MS);
+          const screenshot = await captureScreenshot(sessionPage, workDir, runId, index);
+          actions.push(
+            makeAction({
+              index,
+              type: result.type,
+              caseStepId: step.id,
+              started,
+              url: sessionPage.url(),
+              selector: result.selector,
+              candidates: result.candidates,
+              value: result.value,
+              screenshot,
+              ok: true,
+              error: null,
+            }),
+          );
+        } catch (error) {
+          const screenshot = await captureScreenshot(sessionPage, workDir, runId, index).catch(
+            () => null,
+          );
+          const message = error instanceof Error ? error.message : "Step failed";
           actions.push(
             makeAction({
               index,
               type: actionTypeFor(step.intent),
               caseStepId: step.id,
               started,
-              url: page.url(),
+              url: sessionPage.url(),
               selector: step.target ?? step.route ?? null,
               candidates: [],
               value: step.value ?? null,
               screenshot,
-              ok: true,
-              skipped: true,
-              error: "skipped",
+              ok: false,
+              error: message,
             }),
           );
-          continue;
+          return false;
         }
-        let result = await executeStep(page, step, target);
-        if (
-          step.intent === "navigate" &&
-          shouldLogin &&
-          recipe &&
-          target.id &&
-          !signedInWithCredentials &&
-          (await sessionLooksStale(page, recipe, target.baseUrl))
-        ) {
-          await applyLoginRecipe(page, context, recipe, {
-            id: target.id,
-            baseUrl: target.baseUrl,
-            selectorPreference: target.selectorPreference,
-          });
-          signedInWithCredentials = true;
-          result = await executeStep(page, step, target);
-        } else if (signedInWithCredentials && recipe && target.id && step.intent === "navigate") {
-          await persistStorageState(context, recipe, target.id).catch(() => undefined);
-        }
-        await pause(STEP_DWELL_MS);
-        const screenshot = await captureScreenshot(page, workDir, runId, index);
-        actions.push(
-          makeAction({
-            index,
-            type: result.type,
-            caseStepId: step.id,
-            started,
-            url: page.url(),
-            selector: result.selector,
-            candidates: result.candidates,
-            value: result.value,
-            screenshot,
-            ok: true,
-            error: null,
-          }),
-        );
-      } catch (error) {
-        const screenshot = await captureScreenshot(page, workDir, runId, index).catch(
-          () => null,
-        );
-        const message = error instanceof Error ? error.message : "Step failed";
-        actions.push(
-          makeAction({
-            index,
-            type: actionTypeFor(step.intent),
-            caseStepId: step.id,
-            started,
-            url: page.url(),
-            selector: step.target ?? step.route ?? null,
-            candidates: [],
-            value: step.value ?? null,
-            screenshot,
-            ok: false,
-            error: message,
-          }),
-        );
-        break;
       }
-    }
+      return true;
+    };
+
+    await runSteps(spec.steps);
 
     if (actions.every((action) => action.ok)) {
       for (const expect of spec.expects) {
@@ -411,7 +498,7 @@ function loadSpecAndTarget(record: {
 
 async function shouldRunStep(
   page: Page,
-  step: CaseSpec["steps"][number],
+  step: CaseSpecActionStep,
   target: TargetConfig,
 ): Promise<boolean> {
   const ifGuard = activeGuard(step.if);
@@ -463,7 +550,7 @@ async function guardMatches(page: Page, guard: StepGuard, _target: TargetConfig)
 
 async function executeStep(
   page: Page,
-  step: CaseSpec["steps"][number],
+  step: CaseSpecActionStep,
   target: TargetConfig,
 ): Promise<{
   type: TraceActionType;
@@ -727,7 +814,7 @@ function makeAction(input: {
   };
 }
 
-function actionTypeFor(intent: CaseSpec["steps"][number]["intent"]): TraceActionType {
+function actionTypeFor(intent: CaseSpecActionStep["intent"] | "branch"): TraceActionType {
   switch (intent) {
     case "navigate":
       return "goto";
@@ -736,6 +823,7 @@ function actionTypeFor(intent: CaseSpec["steps"][number]["intent"]): TraceAction
     case "choose":
       return "select";
     case "wait":
+    case "branch":
       return "wait";
     case "assert":
       return "assert";

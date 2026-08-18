@@ -235,9 +235,10 @@ function rowToPrompt(row: CsvCaseRow): CasePrompt {
     steps.push(parsed.step);
     previousIf = parsed.lastIf;
   }
+  const navigate = steps.find((step) => step.intent === "navigate");
   const route =
     row.route ||
-    steps.find((step) => step.intent === "navigate")?.route ||
+    (navigate && navigate.intent === "navigate" ? navigate.route : undefined) ||
     "/";
   if (steps.length === 0) {
     steps.push({ intent: "navigate", route });

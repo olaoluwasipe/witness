@@ -1,9 +1,22 @@
-import { casePromptSchema, type CasePrompt } from "./case-prompt";
-import { splitGuardPrefix, isOpenConditional, type StepGuard } from "./case-spec";
+import {
+  casePromptSchema,
+  type CasePrompt,
+  type CasePromptActionStep,
+  type CasePromptBranchStep,
+  type CasePromptStep,
+} from "./case-prompt";
+import {
+  parseGuardPhrase,
+  splitGuardPrefix,
+  isOpenConditional,
+  type StepGuard,
+} from "./case-spec";
+
+type ActionIntent = CasePromptActionStep["intent"];
 
 const INTENT_VERBS: Array<{
   verb: string;
-  intent: CasePrompt["what"]["steps"][number]["intent"];
+  intent: ActionIntent;
 }> = [
   { verb: "navigate", intent: "navigate" },
   { verb: "open", intent: "navigate" },
@@ -43,25 +56,7 @@ export function parseStructuredEnglish(text: string): CasePrompt {
     throw new Error("Structured English needs a Case title");
   }
 
-  const steps: CasePrompt["what"]["steps"] = [];
-  const expectsFromSteps: string[] = [];
-  let previousIf: StepGuard | undefined;
-
-  for (const line of stepLines) {
-    if (/^(if|unless|otherwise|else|or else)\b/i.test(line)) {
-      const parsed = parseEnglishSteps(line, previousIf);
-      steps.push(...parsed.steps);
-      previousIf = parsed.lastIf;
-      continue;
-    }
-    if (looksLikeExpect(line)) {
-      expectsFromSteps.push(stripExpectPrefix(line));
-      continue;
-    }
-    const parsed = parseEnglishSteps(line, previousIf);
-    steps.push(...parsed.steps);
-    previousIf = parsed.lastIf;
-  }
+  const { steps, expectsFromSteps } = parseStepTree(stepLines);
 
   if (steps.length === 0) {
     throw new Error("Structured English needs at least one step");
@@ -82,9 +77,9 @@ export function parseStructuredEnglish(text: string): CasePrompt {
 
   const route =
     where ||
-    steps.find((step) => step.intent === "navigate" && step.route?.startsWith("/"))?.route ||
+    findPromptNavigateRoute(steps, (route) => route.startsWith("/")) ||
     impliedRoute ||
-    steps.find((step) => step.intent === "navigate")?.route ||
+    findPromptNavigateRoute(steps) ||
     "/";
 
   const whenFields = parseWhen(when);
@@ -172,12 +167,13 @@ function extractSections(text: string) {
 
     if (mode === "steps") {
       const last = stepLines.at(-1);
-      if (last && isOpenConditional(last)) {
-        stepLines[stepLines.length - 1] = `${last} ${stripListPrefix(trimmed)}`;
+      const nextLine = stripListPrefix(trimmed);
+      if (last && isOpenConditional(last) && !isBranchArm(nextLine)) {
+        stepLines[stepLines.length - 1] = `${last} ${nextLine}`;
         continue;
       }
-      if (isListItem(trimmed) || isStepStart(trimmed)) {
-        stepLines.push(stripListPrefix(trimmed));
+      if (isListItem(trimmed) || isStepStart(trimmed) || isBranchArm(nextLine)) {
+        stepLines.push(nextLine);
         continue;
       }
     }
@@ -189,10 +185,149 @@ function extractSections(text: string) {
   return { title, where, when, stepLines, expectLines, impliedRoute };
 }
 
+function findPromptNavigateRoute(
+  steps: CasePromptStep[],
+  test?: (route: string) => boolean,
+): string | undefined {
+  for (const step of steps) {
+    if (step.intent !== "navigate") {
+      continue;
+    }
+    const route = step.route;
+    if (!route || (test && !test(route))) {
+      continue;
+    }
+    return route;
+  }
+  return undefined;
+}
+
+function parseStepTree(lines: string[]): {
+  steps: CasePromptStep[];
+  expectsFromSteps: string[];
+} {
+  const steps: CasePromptStep[] = [];
+  const expectsFromSteps: string[] = [];
+  let previousIf: StepGuard | undefined;
+  let index = 0;
+
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line) {
+      index += 1;
+      continue;
+    }
+    if (isBranchBlock(line, lines[index + 1])) {
+      const parsed = consumeBranch(lines, index);
+      steps.push(parsed.branch);
+      previousIf = undefined;
+      index = parsed.nextIndex;
+      continue;
+    }
+    if (/^(if|unless|otherwise|else|or else)\b/i.test(line)) {
+      const parsed = parseEnglishSteps(line, previousIf);
+      steps.push(...parsed.steps);
+      previousIf = parsed.lastIf;
+      index += 1;
+      continue;
+    }
+    if (looksLikeExpect(line)) {
+      expectsFromSteps.push(stripExpectPrefix(line));
+      index += 1;
+      continue;
+    }
+    const parsed = parseEnglishSteps(line, previousIf);
+    steps.push(...parsed.steps);
+    previousIf = parsed.lastIf;
+    index += 1;
+  }
+
+  return { steps, expectsFromSteps };
+}
+
+function isBranchArm(line: string) {
+  return /^(yes|no|then|else)\s*:/i.test(stripListPrefix(line));
+}
+
+function isBranchBlock(line: string, next?: string) {
+  const cleaned = stripListPrefix(line);
+  if (!/^if\b/i.test(cleaned)) {
+    return false;
+  }
+  return Boolean(next && isBranchArm(next));
+}
+
+function consumeBranch(
+  lines: string[],
+  start: number,
+): { branch: CasePromptBranchStep; nextIndex: number } {
+  const header = stripListPrefix(lines[start] ?? "");
+  const rest = header.replace(/^if\s+/i, "").replace(/:$/, "").trim();
+  const check = parseGuardPhrase(rest);
+  const then: CasePromptStep[] = [];
+  const elseSteps: CasePromptStep[] = [];
+  let arm: "then" | "else" | null = null;
+  let previousIf: StepGuard | undefined;
+  let index = start + 1;
+
+  while (index < lines.length) {
+    const line = lines[index];
+    if (!line) {
+      index += 1;
+      continue;
+    }
+    const stripped = stripListPrefix(line);
+    if (isBranchArm(stripped)) {
+      const match = stripped.match(/^(yes|then|no|else)\s*:?\s*(.*)$/i);
+      const nextArm: "then" | "else" = /^(yes|then)$/i.test(match?.[1] ?? "") ? "then" : "else";
+      const current = arm === "then" ? then : elseSteps;
+      if (arm === nextArm && current.length > 0) {
+        break;
+      }
+      arm = nextArm;
+      previousIf = undefined;
+      const inline = match?.[2]?.trim();
+      if (inline) {
+        pushArmLine(arm === "then" ? then : elseSteps, inline, previousIf);
+        previousIf = undefined;
+      }
+      index += 1;
+      continue;
+    }
+    if (arm === null) {
+      break;
+    }
+    if (isBranchBlock(stripped, lines[index + 1])) {
+      const nested = consumeBranch(lines, index);
+      (arm === "then" ? then : elseSteps).push(nested.branch);
+      previousIf = undefined;
+      index = nested.nextIndex;
+      continue;
+    }
+    const parsed = parseEnglishSteps(stripped, previousIf);
+    (arm === "then" ? then : elseSteps).push(...parsed.steps);
+    previousIf = parsed.lastIf;
+    index += 1;
+  }
+
+  return {
+    branch: { intent: "branch", check, then, else: elseSteps },
+    nextIndex: index,
+  };
+}
+
+function pushArmLine(arm: CasePromptStep[], line: string, previousIf?: StepGuard) {
+  if (looksLikeExpect(line) && !/^(if|unless)\b/i.test(line)) {
+    arm.push({ intent: "assert", target: stripExpectPrefix(line) });
+    return;
+  }
+  arm.push(...parseEnglishSteps(line, previousIf).steps);
+}
+
 function parseEnglishSteps(
   raw: string,
   previousIf?: StepGuard,
-): { steps: CasePrompt["what"]["steps"]; lastIf?: StepGuard } {
+): { steps: CasePromptActionStep[]; lastIf?: StepGuard } {
   const split = splitGuardPrefix(raw, previousIf);
   const cleaned = split.body;
   const lower = cleaned.toLowerCase();
@@ -230,10 +365,7 @@ function parseEnglishSteps(
   };
 }
 
-function stepFromIntent(
-  intent: CasePrompt["what"]["steps"][number]["intent"],
-  rest: string,
-): CasePrompt["what"]["steps"][number] {
+function stepFromIntent(intent: ActionIntent, rest: string): CasePromptActionStep {
   if (intent === "navigate") {
     const route = rest.match(/https?:\/\/\S+/)?.[0] ?? rest.match(/\/\S*/)?.[0];
     return { intent, route: route || rest || undefined };

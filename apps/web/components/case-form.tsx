@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { CasePrompt } from "@witnessai/schema";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { type CasePrompt, type CasePromptActionStep, type CasePromptStep } from "@witnessai/schema";
 
 const INTENTS = ["navigate", "click", "choose", "set", "submit", "wait", "assert"] as const;
 
@@ -19,21 +19,51 @@ export function emptyPrompt(route = "/"): CasePrompt {
 }
 
 export function ensureStepIds(prompt: CasePrompt): CasePrompt {
-  const used = new Set(prompt.what.steps.map((step) => step.id).filter(Boolean));
-  let changed = false;
-  const steps = prompt.what.steps.map((step, index) => {
+  const used = new Set<string>();
+  collectStepIds(prompt.what.steps, used);
+  const assigned = assignStepIds(prompt.what.steps, used);
+  return assigned.changed ? { ...prompt, what: { ...prompt.what, steps: assigned.steps } } : prompt;
+}
+
+function collectStepIds(steps: CasePromptStep[], used: Set<string>) {
+  for (const step of steps) {
     if (step.id) {
-      return step;
+      used.add(step.id);
     }
-    changed = true;
-    let id = `s${index + 1}`;
-    while (used.has(id)) {
-      id = `s${index + 1}-${used.size}`;
+    if (step.intent === "branch") {
+      collectStepIds(step.then, used);
+      collectStepIds(step.else, used);
     }
-    used.add(id);
-    return { ...step, id };
+  }
+}
+
+function assignStepIds(
+  steps: CasePromptStep[],
+  used: Set<string>,
+): { steps: CasePromptStep[]; changed: boolean } {
+  let changed = false;
+  const next = steps.map((step, index) => {
+    let current = step;
+    if (!current.id) {
+      changed = true;
+      let id = `s${index + 1}`;
+      while (used.has(id)) {
+        id = `s${index + 1}-${used.size}`;
+      }
+      used.add(id);
+      current = { ...current, id };
+    }
+    if (current.intent === "branch") {
+      const thenAssigned = assignStepIds(current.then, used);
+      const elseAssigned = assignStepIds(current.else, used);
+      if (thenAssigned.changed || elseAssigned.changed) {
+        changed = true;
+        current = { ...current, then: thenAssigned.steps, else: elseAssigned.steps };
+      }
+    }
+    return current;
   });
-  return changed ? { ...prompt, what: { ...prompt.what, steps } } : prompt;
+  return { steps: next, changed };
 }
 
 function moveStep<T>(items: T[], from: number, to: number): T[] {
@@ -47,6 +77,20 @@ function moveStep<T>(items: T[], from: number, to: number): T[] {
   }
   next.splice(to, 0, item);
   return next;
+}
+
+function emptyAction(): CasePromptActionStep {
+  return { id: crypto.randomUUID(), intent: "click" };
+}
+
+function emptyBranch(): CasePromptStep {
+  return {
+    id: crypto.randomUUID(),
+    intent: "branch",
+    check: { kind: "visible_text", texts: [""] },
+    then: [emptyAction()],
+    else: [emptyAction()],
+  };
 }
 
 export function CaseForm({
@@ -65,7 +109,6 @@ export function CaseForm({
   readOnly?: boolean;
 }) {
   const disabled = Boolean(readOnly);
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
   const visibleText = prompt.what.expects
     .filter((expect) => expect.kind === "visible_text")
     .flatMap((expect) => expect.texts)
@@ -252,208 +295,12 @@ export function CaseForm({
             className={inputClass}
           />
         </Field>
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-zinc-500">
-              {disabled ? "Steps" : "Steps · drag to reorder"}
-            </span>
-            {disabled ? null : (
-              <button
-                type="button"
-                className={ghostBtn}
-                onClick={() =>
-                  update({
-                    ...prompt,
-                    what: {
-                      ...prompt.what,
-                      steps: [
-                        ...prompt.what.steps,
-                        { id: crypto.randomUUID(), intent: "click" },
-                      ],
-                    },
-                  })
-                }
-              >
-                Add step
-              </button>
-            )}
-          </div>
-          {prompt.what.steps.map((step, index) => (
-            <div
-              key={step.id ?? `step-${index}`}
-              onDragOver={(event) => {
-                if (disabled) {
-                  return;
-                }
-                event.preventDefault();
-                event.dataTransfer.dropEffect = "move";
-              }}
-              onDragEnter={(event) => {
-                if (disabled) {
-                  return;
-                }
-                event.currentTarget.classList.add("border-zinc-400");
-              }}
-              onDragLeave={(event) => {
-                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-                  event.currentTarget.classList.remove("border-zinc-400");
-                }
-              }}
-              onDrop={(event) => {
-                event.preventDefault();
-                event.currentTarget.classList.remove("border-zinc-400");
-                const from = Number(event.dataTransfer.getData("text/plain"));
-                const source = Number.isFinite(from) ? from : dragIndex;
-                if (source !== null) {
-                  update({
-                    ...prompt,
-                    what: {
-                      ...prompt.what,
-                      steps: moveStep(prompt.what.steps, source, index),
-                    },
-                  });
-                }
-                setDragIndex(null);
-              }}
-              className={`flex gap-2 rounded-md border border-zinc-800 p-2 ${
-                dragIndex === index ? "opacity-50" : ""
-              }`}
-            >
-              {disabled ? null : (
-                <div
-                  role="button"
-                  tabIndex={0}
-                  draggable
-                  aria-label={`Drag to reorder step ${index + 1}`}
-                  title="Drag to reorder"
-                  className="mt-1 flex h-7 w-4 shrink-0 cursor-grab flex-col items-center justify-center self-start text-zinc-600 active:cursor-grabbing"
-                  onDragStart={(event) => {
-                    event.dataTransfer.effectAllowed = "move";
-                    event.dataTransfer.setData("text/plain", String(index));
-                    setDragIndex(index);
-                  }}
-                  onDragEnd={() => {
-                    setDragIndex(null);
-                  }}
-                >
-                  <span className="grid grid-cols-2 gap-0.5">
-                    {Array.from({ length: 6 }, (_, dot) => (
-                      <span key={dot} className="h-0.5 w-0.5 rounded-full bg-zinc-500" />
-                    ))}
-                  </span>
-                </div>
-              )}
-              <div className="flex min-w-0 flex-1 flex-col gap-2">
-              <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-4">
-                <select
-                  disabled={disabled}
-                  value={step.intent}
-                  onChange={(event) => {
-                    const steps = [...prompt.what.steps];
-                    steps[index] = {
-                      ...step,
-                      intent: event.target.value as (typeof INTENTS)[number],
-                    };
-                    update({ ...prompt, what: { ...prompt.what, steps } });
-                  }}
-                  className={inputClass}
-                >
-                  {INTENTS.map((intent) => (
-                    <option key={intent} value={intent}>
-                      {intent}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  disabled={disabled}
-                  value={step.route ?? ""}
-                  onChange={(event) => {
-                    const steps = [...prompt.what.steps];
-                    steps[index] = { ...step, route: event.target.value || undefined };
-                    update({ ...prompt, what: { ...prompt.what, steps } });
-                  }}
-                  placeholder="route"
-                  className={inputClass}
-                />
-                <input
-                  disabled={disabled}
-                  value={step.target ?? ""}
-                  onChange={(event) => {
-                    const steps = [...prompt.what.steps];
-                    steps[index] = { ...step, target: event.target.value || undefined };
-                    update({ ...prompt, what: { ...prompt.what, steps } });
-                  }}
-                  placeholder="target"
-                  className={inputClass}
-                />
-                <div className="flex gap-2">
-                  <input
-                    disabled={disabled}
-                    value={step.value ?? ""}
-                    onChange={(event) => {
-                      const steps = [...prompt.what.steps];
-                      steps[index] = { ...step, value: event.target.value || undefined };
-                      update({ ...prompt, what: { ...prompt.what, steps } });
-                    }}
-                    placeholder="value"
-                    className={inputClass}
-                  />
-                  {disabled || prompt.what.steps.length < 2 ? null : (
-                    <button
-                      type="button"
-                      className={ghostBtn}
-                      onClick={() =>
-                        update({
-                          ...prompt,
-                          what: {
-                            ...prompt.what,
-                            steps: prompt.what.steps.filter((_, i) => i !== index),
-                          },
-                        })
-                      }
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-[8rem_1fr]">
-                <select
-                  disabled={disabled}
-                  value={stepGuardMode(step)}
-                  onChange={(event) => {
-                    const steps = [...prompt.what.steps];
-                    steps[index] = setStepGuard(
-                      step,
-                      event.target.value as "none" | "if" | "unless",
-                      stepGuardText(step),
-                    );
-                    update({ ...prompt, what: { ...prompt.what, steps } });
-                  }}
-                  className={inputClass}
-                >
-                  <option value="none">always</option>
-                  <option value="if">if visible</option>
-                  <option value="unless">unless visible</option>
-                </select>
-                <textarea
-                  disabled={disabled || stepGuardMode(step) === "none"}
-                  value={stepGuardText(step)}
-                  onChange={(event) => {
-                    const steps = [...prompt.what.steps];
-                    steps[index] = setStepGuard(step, stepGuardMode(step), event.target.value);
-                    update({ ...prompt, what: { ...prompt.what, steps } });
-                  }}
-                  onKeyDown={(event) => event.stopPropagation()}
-                  rows={2}
-                  placeholder={"Accept cookies"}
-                  className={inputClass}
-                />
-              </div>
-              </div>
-            </div>
-          ))}
-        </div>
+        <StepList
+          steps={prompt.what.steps}
+          disabled={disabled}
+          minCount={1}
+          onChange={(steps) => update({ ...prompt, what: { ...prompt.what, steps } })}
+        />
         <div className="flex flex-col gap-1">
           <span className="text-xs text-zinc-500">Expect to see (one phrase per line)</span>
           <textarea
@@ -501,7 +348,286 @@ export function CaseForm({
   );
 }
 
-function stepGuardMode(step: CasePrompt["what"]["steps"][number]): "none" | "if" | "unless" {
+function StepList({
+  steps,
+  onChange,
+  disabled,
+  minCount,
+}: {
+  steps: CasePromptStep[];
+  onChange: (steps: CasePromptStep[]) => void;
+  disabled: boolean;
+  minCount: number;
+}) {
+  const listId = useId();
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+
+  function patch(index: number, next: CasePromptStep) {
+    const copy = [...steps];
+    copy[index] = next;
+    onChange(copy);
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-zinc-500">
+          {disabled ? "Steps" : "Steps · drag to reorder"}
+        </span>
+        {disabled ? null : (
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              className={ghostBtn}
+              onClick={() => onChange([...steps, emptyAction()])}
+            >
+              Add step
+            </button>
+            <button
+              type="button"
+              className={ghostBtn}
+              onClick={() => onChange([...steps, emptyBranch()])}
+            >
+              Add If
+            </button>
+          </div>
+        )}
+      </div>
+      {steps.map((step, index) => (
+        <div
+          key={step.id ?? `${listId}-${index}`}
+          onDragOver={(event) => {
+            if (disabled) {
+              return;
+            }
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+          }}
+          onDragEnter={(event) => {
+            if (disabled) {
+              return;
+            }
+            event.currentTarget.classList.add("border-zinc-400");
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              event.currentTarget.classList.remove("border-zinc-400");
+            }
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            event.currentTarget.classList.remove("border-zinc-400");
+            const payload = event.dataTransfer.getData("text/plain");
+            const [sourceList, fromRaw] = payload.split(":");
+            if (sourceList !== listId) {
+              setDragIndex(null);
+              return;
+            }
+            const from = Number(fromRaw);
+            const source = Number.isFinite(from) ? from : dragIndex;
+            if (source !== null) {
+              onChange(moveStep(steps, source, index));
+            }
+            setDragIndex(null);
+          }}
+          className={`flex gap-2 rounded-md border p-2 ${
+            step.intent === "branch" ? "border-zinc-700 bg-zinc-950/60" : "border-zinc-800"
+          } ${dragIndex === index ? "opacity-50" : ""}`}
+        >
+          {disabled ? null : (
+            <div
+              role="button"
+              tabIndex={0}
+              draggable
+              aria-label={`Drag to reorder step ${index + 1}`}
+              title="Drag to reorder"
+              className="mt-1 flex h-7 w-4 shrink-0 cursor-grab flex-col items-center justify-center self-start text-zinc-600 active:cursor-grabbing"
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", `${listId}:${index}`);
+                setDragIndex(index);
+              }}
+              onDragEnd={() => {
+                setDragIndex(null);
+              }}
+            >
+              <span className="grid grid-cols-2 gap-0.5">
+                {Array.from({ length: 6 }, (_, dot) => (
+                  <span key={dot} className="h-0.5 w-0.5 rounded-full bg-zinc-500" />
+                ))}
+              </span>
+            </div>
+          )}
+          {step.intent === "branch" ? (
+            <BranchCard
+              step={step}
+              disabled={disabled}
+              canRemove={steps.length > minCount}
+              onChange={(next) => patch(index, next)}
+              onRemove={() => onChange(steps.filter((_, i) => i !== index))}
+            />
+          ) : (
+            <ActionCard
+              step={step}
+              disabled={disabled}
+              canRemove={steps.length > minCount}
+              onChange={(next) => patch(index, next)}
+              onRemove={() => onChange(steps.filter((_, i) => i !== index))}
+            />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ActionCard({
+  step,
+  disabled,
+  canRemove,
+  onChange,
+  onRemove,
+}: {
+  step: CasePromptActionStep;
+  disabled: boolean;
+  canRemove: boolean;
+  onChange: (step: CasePromptActionStep) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
+      <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-4">
+        <select
+          disabled={disabled}
+          value={step.intent}
+          onChange={(event) =>
+            onChange({ ...step, intent: event.target.value as (typeof INTENTS)[number] })
+          }
+          className={inputClass}
+        >
+          {INTENTS.map((intent) => (
+            <option key={intent} value={intent}>
+              {intent}
+            </option>
+          ))}
+        </select>
+        <input
+          disabled={disabled}
+          value={step.route ?? ""}
+          onChange={(event) => onChange({ ...step, route: event.target.value || undefined })}
+          placeholder="route"
+          className={inputClass}
+        />
+        <input
+          disabled={disabled}
+          value={step.target ?? ""}
+          onChange={(event) => onChange({ ...step, target: event.target.value || undefined })}
+          placeholder="target"
+          className={inputClass}
+        />
+        <div className="flex gap-2">
+          <input
+            disabled={disabled}
+            value={step.value ?? ""}
+            onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
+            placeholder="value"
+            className={inputClass}
+          />
+          {disabled || !canRemove ? null : (
+            <button type="button" className={ghostBtn} onClick={onRemove}>
+              ×
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-[8rem_1fr]">
+        <select
+          disabled={disabled}
+          value={stepGuardMode(step)}
+          onChange={(event) =>
+            onChange(setStepGuard(step, event.target.value as "none" | "if" | "unless", stepGuardText(step)))
+          }
+          className={inputClass}
+        >
+          <option value="none">always</option>
+          <option value="if">if visible</option>
+          <option value="unless">unless visible</option>
+        </select>
+        <textarea
+          disabled={disabled || stepGuardMode(step) === "none"}
+          value={stepGuardText(step)}
+          onChange={(event) => onChange(setStepGuard(step, stepGuardMode(step), event.target.value))}
+          onKeyDown={(event) => event.stopPropagation()}
+          rows={2}
+          placeholder={"Accept cookies"}
+          className={inputClass}
+        />
+      </div>
+    </div>
+  );
+}
+
+function BranchCard({
+  step,
+  disabled,
+  canRemove,
+  onChange,
+  onRemove,
+}: {
+  step: Extract<CasePromptStep, { intent: "branch" }>;
+  disabled: boolean;
+  canRemove: boolean;
+  onChange: (step: CasePromptStep) => void;
+  onRemove: () => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-3">
+      <div className="flex items-start gap-2">
+        <span className="mt-1.5 w-8 shrink-0 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+          If
+        </span>
+        <textarea
+          disabled={disabled}
+          value={guardText(step.check)}
+          onChange={(event) => onChange({ ...step, check: guardFromText(event.target.value) })}
+          onKeyDown={(event) => event.stopPropagation()}
+          rows={2}
+          placeholder="user already exists"
+          className={inputClass}
+        />
+        {disabled || !canRemove ? null : (
+          <button type="button" className={ghostBtn} onClick={onRemove}>
+            ×
+          </button>
+        )}
+      </div>
+      <div className="rounded-md border border-zinc-800 p-2">
+        <p className="mb-2 text-[11px] font-semibold tracking-wider text-emerald-400/80 uppercase">
+          Yes
+        </p>
+        <StepList
+          steps={step.then}
+          disabled={disabled}
+          minCount={0}
+          onChange={(then) => onChange({ ...step, then })}
+        />
+      </div>
+      <div className="rounded-md border border-zinc-800 p-2">
+        <p className="mb-2 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+          No
+        </p>
+        <StepList
+          steps={step.else}
+          disabled={disabled}
+          minCount={0}
+          onChange={(elseSteps) => onChange({ ...step, else: elseSteps })}
+        />
+      </div>
+    </div>
+  );
+}
+
+function stepGuardMode(step: CasePromptActionStep): "none" | "if" | "unless" {
   if (step.if) {
     return "if";
   }
@@ -511,8 +637,11 @@ function stepGuardMode(step: CasePrompt["what"]["steps"][number]): "none" | "if"
   return "none";
 }
 
-function stepGuardText(step: CasePrompt["what"]["steps"][number]): string {
-  const guard = step.if ?? step.unless;
+function stepGuardText(step: CasePromptActionStep): string {
+  return guardText(step.if ?? step.unless);
+}
+
+function guardText(guard?: CasePromptActionStep["if"]): string {
   if (!guard) {
     return "";
   }
@@ -522,28 +651,31 @@ function stepGuardText(step: CasePrompt["what"]["steps"][number]): string {
   return `${guard.target} is ${guard.value}`;
 }
 
+function guardFromText(text: string): NonNullable<CasePromptActionStep["if"]> {
+  const value = text.replace(/[\r\n]+/g, " ");
+  if (/\s+is\s+/.test(value.trim())) {
+    const parts = value.split(/\s+is\s+/);
+    return {
+      kind: "field_or_text",
+      target: parts[0] ?? value,
+      value: parts.slice(1).join(" is "),
+    };
+  }
+  return { kind: "visible_text", texts: [value] };
+}
+
 function setStepGuard(
-  step: CasePrompt["what"]["steps"][number],
+  step: CasePromptActionStep,
   mode: "none" | "if" | "unless",
   text: string,
-): CasePrompt["what"]["steps"][number] {
+): CasePromptActionStep {
   const next = { ...step };
   delete next.if;
   delete next.unless;
   if (mode === "none") {
     return next;
   }
-  const value = text.replace(/[\r\n]+/g, " ");
-  const guard = /\s+is\s+/.test(value.trim())
-    ? (() => {
-        const parts = value.split(/\s+is\s+/);
-        return {
-          kind: "field_or_text" as const,
-          target: parts[0] ?? value,
-          value: parts.slice(1).join(" is "),
-        };
-      })()
-    : { kind: "visible_text" as const, texts: [value] };
+  const guard = guardFromText(text);
   if (mode === "if") {
     next.if = guard;
   } else {

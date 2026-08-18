@@ -16,7 +16,8 @@ The JSON must match this shape:
   "what": {
     "title": "short case name",
     "steps": [
-      { "intent": "navigate|click|choose|set|submit|wait|assert", "route": "/optional", "target": "label", "value": "optional", "if": { "kind": "visible_text", "texts": ["optional"] }, "unless": { "kind": "visible_text", "texts": ["optional"] } }
+      { "intent": "navigate|click|choose|set|submit|wait|assert", "route": "/optional", "target": "label", "value": "optional", "if": { "kind": "visible_text", "texts": ["optional"] }, "unless": { "kind": "visible_text", "texts": ["optional"] } },
+      { "intent": "branch", "check": { "kind": "visible_text", "texts": ["user already exists"] }, "then": [{ "intent": "click", "target": "Jane" }], "else": [{ "intent": "assert", "target": "logged" }] }
     ],
     "expects": [
       { "kind": "visible_text", "texts": ["Jane"] },
@@ -38,7 +39,7 @@ Rules:
 - Do not invent steps that are not in the English.
 - Keep relative times such as "tomorrow 10:00" as the step value. Do not resolve them.
 - Optional steps use `if` (run only when the text/field is present) or `unless` (skip when it is present). "If Accept cookies is visible, click Accept cookies" then "Otherwise click Continue" becomes two steps: one with `if`, one with `unless` on the same check.
-- Do not nest then/else arrays. Keep the step list flat.
+- When English has an If followed by `Yes:` / `No:` (or `Then:` / `Else:`) lists with one or more steps each, emit `{ "intent": "branch", "check": ..., "then": [...], "else": [...] }`. Nested If/Yes/No inside an arm is allowed. Do not flatten those lists into per-step `if`/`unless`.
 
 Example input:
 

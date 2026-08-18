@@ -32,7 +32,9 @@ export const stepGuardSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export const caseSpecStepSchema = z.object({
+export type StepGuard = z.infer<typeof stepGuardSchema>;
+
+export const caseSpecActionStepSchema = z.object({
   id: z.string(),
   intent: z.enum(["navigate", "choose", "set", "submit", "click", "assert", "wait"]),
   route: z.string().optional(),
@@ -41,6 +43,35 @@ export const caseSpecStepSchema = z.object({
   if: stepGuardSchema.optional(),
   unless: stepGuardSchema.optional(),
 });
+
+export type CaseSpecActionStep = z.infer<typeof caseSpecActionStepSchema>;
+
+export type CaseSpecBranchStep = {
+  id: string;
+  intent: "branch";
+  check: StepGuard;
+  then: CaseSpecStep[];
+  else: CaseSpecStep[];
+};
+
+export type CaseSpecStep = CaseSpecActionStep | CaseSpecBranchStep;
+
+export const caseSpecStepSchema: z.ZodType<CaseSpecStep> = z.lazy(() =>
+  z.union([
+    caseSpecActionStepSchema,
+    z.object({
+      id: z.string(),
+      intent: z.literal("branch"),
+      check: stepGuardSchema,
+      then: z.array(caseSpecStepSchema),
+      else: z.array(caseSpecStepSchema),
+    }),
+  ]),
+) as z.ZodType<CaseSpecStep>;
+
+export function isBranchStep(step: { intent: string }): step is CaseSpecBranchStep {
+  return step.intent === "branch";
+}
 
 export const caseSpecSchema = z.object({
   version: z.literal("1"),
@@ -56,7 +87,6 @@ export const caseSpecSchema = z.object({
 });
 
 export type CaseSpec = z.infer<typeof caseSpecSchema>;
-export type StepGuard = z.infer<typeof stepGuardSchema>;
 
 export function activeGuard(guard?: StepGuard): StepGuard | undefined {
   if (!guard) {
@@ -113,7 +143,7 @@ export function isOpenConditional(line: string): boolean {
 export function parseGuardPhrase(phrase: string): StepGuard {
   const cleaned = collapseSpace(phrase)
     .replace(/\s+is\s+(visible|shown|present)$/i, "")
-    .replace(/\s+exists$/i, "")
+    .replace(/(?<!already)\s+exists$/i, "")
     .replace(/^(?:text|the text)\s+/i, "")
     .trim();
   if (!cleaned) {

@@ -2,16 +2,46 @@ import { z } from "zod";
 import {
   caseExpectSchema,
   caseFixtureSchema,
+  caseSpecActionStepSchema,
   caseSpecSchema,
-  caseSpecStepSchema,
   guardLabel,
   activeGuard,
+  stepGuardSchema,
   type CaseSpec,
+  type CaseSpecStep,
+  type StepGuard,
 } from "./case-spec";
 
-export const casePromptStepSchema = caseSpecStepSchema.omit({ id: true }).extend({
+export type CasePromptActionStep = Omit<z.infer<typeof caseSpecActionStepSchema>, "id"> & {
+  id?: string;
+};
+
+export type CasePromptBranchStep = {
+  id?: string;
+  intent: "branch";
+  check: StepGuard;
+  then: CasePromptStep[];
+  else: CasePromptStep[];
+};
+
+export type CasePromptStep = CasePromptActionStep | CasePromptBranchStep;
+
+const casePromptActionStepSchema = caseSpecActionStepSchema.omit({ id: true }).extend({
   id: z.string().optional(),
 });
+
+export const casePromptStepSchema: z.ZodType<CasePromptStep> = z.lazy(() =>
+  z.union([
+    casePromptActionStepSchema,
+    z.object({
+      id: z.string().optional(),
+      intent: z.literal("branch"),
+      check: stepGuardSchema,
+      then: z.array(casePromptStepSchema),
+      else: z.array(casePromptStepSchema),
+    }),
+  ]),
+) as z.ZodType<CasePromptStep>;
 
 export const casePromptSchema = z.object({
   version: z.literal("1"),
@@ -33,22 +63,9 @@ export const casePromptSchema = z.object({
 export type CasePrompt = z.infer<typeof casePromptSchema>;
 
 export function compilePromptToSpec(prompt: CasePrompt): CaseSpec {
-  const steps = prompt.what.steps.map((step, index) => {
-    const compacted = {
-      ...step,
-      id: step.id ?? `s${index + 1}`,
-      route: step.route ?? (step.intent === "navigate" ? prompt.where.route : undefined),
-      if: activeGuard(step.if),
-      unless: activeGuard(step.unless),
-    };
-    if (!compacted.if) {
-      delete compacted.if;
-    }
-    if (!compacted.unless) {
-      delete compacted.unless;
-    }
-    return compacted;
-  });
+  const steps = prompt.what.steps.map((step, index) =>
+    compactStep(step, index, prompt.where.route),
+  );
 
   const hasNavigate = steps.some((step) => step.intent === "navigate");
   const withEntry = hasNavigate
@@ -74,11 +91,48 @@ export function compilePromptToSpec(prompt: CasePrompt): CaseSpec {
   });
 }
 
+function compactStep(step: CasePromptStep, index: number, whereRoute: string): CaseSpecStep {
+  if (step.intent === "branch") {
+    return {
+      id: step.id ?? `s${index + 1}`,
+      intent: "branch",
+      check: activeGuard(step.check) ?? step.check,
+      then: step.then.map((child, childIndex) => compactStep(child, childIndex, whereRoute)),
+      else: step.else.map((child, childIndex) => compactStep(child, childIndex, whereRoute)),
+    };
+  }
+
+  const compacted = {
+    id: step.id ?? `s${index + 1}`,
+    intent: step.intent,
+    route: step.route ?? (step.intent === "navigate" ? whereRoute : undefined),
+    target: step.target,
+    value: step.value,
+    if: activeGuard(step.if),
+    unless: activeGuard(step.unless),
+  };
+  if (!compacted.if) {
+    delete compacted.if;
+  }
+  if (!compacted.unless) {
+    delete compacted.unless;
+  }
+  if (!compacted.route) {
+    delete compacted.route;
+  }
+  if (!compacted.target) {
+    delete compacted.target;
+  }
+  if (!compacted.value) {
+    delete compacted.value;
+  }
+  return compacted;
+}
+
 export function specToPrompt(spec: CaseSpec): CasePrompt {
-  const navigate = spec.steps.find((step) => step.intent === "navigate");
   return casePromptSchema.parse({
     version: "1",
-    where: { route: navigate?.route ?? "/" },
+    where: { route: findNavigateRoute(spec.steps) ?? "/" },
     when: {
       persona: spec.setup?.persona,
       fixtures: spec.setup?.fixtures ?? [],
@@ -98,19 +152,7 @@ export function promptToSourceEnglish(prompt: CasePrompt): string {
   const when = [prompt.when.persona, prompt.when.timing, fixtures || null]
     .filter(Boolean)
     .join("; ");
-  const steps = prompt.what.steps
-    .map((step, index) => {
-      const bits = [step.intent, step.route, step.target, step.value].filter(Boolean);
-      const body = bits.join(" ");
-      if (step.if) {
-        return `  ${index + 1}. If ${guardLabel(step.if)}, ${body}`;
-      }
-      if (step.unless) {
-        return `  ${index + 1}. Unless ${guardLabel(step.unless)}, ${body}`;
-      }
-      return `  ${index + 1}. ${body}`;
-    })
-    .join("\n");
+  const steps = formatEnglishSteps(prompt.what.steps, "  ");
   const expects = prompt.what.expects
     .map((expect) => {
       if (expect.kind === "visible_text") {
@@ -133,6 +175,43 @@ export function promptToSourceEnglish(prompt: CasePrompt): string {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function formatEnglishSteps(steps: CasePromptStep[], indent: string): string {
+  return steps
+    .map((step, index) => {
+      if (step.intent === "branch") {
+        const nested = `${indent}   `;
+        const yes = step.then.length > 0 ? formatEnglishSteps(step.then, `${nested}  `) : `${nested}  `;
+        const no = step.else.length > 0 ? formatEnglishSteps(step.else, `${nested}  `) : `${nested}  `;
+        return [
+          `${indent}${index + 1}. If ${guardLabel(step.check)}`,
+          `${nested}Yes:`,
+          yes,
+          `${nested}No:`,
+          no,
+        ].join("\n");
+      }
+      const bits = [step.intent, step.route, step.target, step.value].filter(Boolean);
+      const body = bits.join(" ");
+      if (step.if) {
+        return `${indent}${index + 1}. If ${guardLabel(step.if)}, ${body}`;
+      }
+      if (step.unless) {
+        return `${indent}${index + 1}. Unless ${guardLabel(step.unless)}, ${body}`;
+      }
+      return `${indent}${index + 1}. ${body}`;
+    })
+    .join("\n");
+}
+
+function findNavigateRoute(steps: Array<{ intent: string; route?: string }>): string | undefined {
+  for (const step of steps) {
+    if (step.intent === "navigate" && step.route) {
+      return step.route;
+    }
+  }
+  return undefined;
 }
 
 export function parseUploadedCase(raw: unknown): CasePrompt {
