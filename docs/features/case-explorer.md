@@ -2,7 +2,7 @@
 
 ## What it does
 
-The left **Test cases** list can be filtered by title, pasted English, or folder name, and by **persona**. Cases with a folder group under collapsible headers. Runs under a case stay hidden until you expand that case. Starting a run expands it so the new run is visible. A copy icon on each row duplicates that case as `(copy)` (then `(copy 2)`, …) without copying runs. **Sample** only adds fixtures whose titles are not already on the product.
+The left **Test cases** list can be filtered by title, pasted English, or folder name, and by **persona**. Cases with a folder group under collapsible headers. **Run all**, **Run visible**, and **Run untested** queue those cases; **Run** on a folder header queues that group. Runs under a case stay hidden until you expand that case. Starting a run expands it so the new run is visible. A copy icon on each row duplicates that case as `(copy)` (then `(copy 2)`, …) without copying runs. **Sample** only adds fixtures whose titles are not already on the product.
 
 ## Who uses it
 

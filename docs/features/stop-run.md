@@ -2,7 +2,7 @@
 
 ## What it does
 
-While a case is queued or running, **Stop** in the header cancels it. Queued jobs are removed from the run queue. A running browser is closed; the run status becomes `cancelled`.
+While a case is queued or running, **Stop** in the header cancels it. Queued jobs are removed from the run queue. A running browser is closed; the run status becomes `cancelled`. During a batch, Stop also cancels every remaining queued run in that batch.
 
 ## Who uses it
 
@@ -12,7 +12,7 @@ Anyone who started a case and does not want it to finish.
 
 1. Run a case.
 2. Click **Stop** while the header shows the run in progress.
-3. Status should become `cancelled`. **Run case** is available again.
+3. Status should become `cancelled`. **Run case** is available again. During a batch, remaining queued cases cancel too.
 
 ## Checks
 

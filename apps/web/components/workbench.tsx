@@ -247,6 +247,45 @@ function uniquePersonaLabels(cases: ProductCase[], catalog: string[]) {
   return [...names.values()].sort((a, b) => a.localeCompare(b));
 }
 
+function isUntested(testCase: ProductCase) {
+  const latest = testCase.runs[0];
+  return !latest || latest.status !== "passed";
+}
+
+type BatchItem = { caseId: string; runId: string; status: string };
+
+type Batch = { items: BatchItem[]; stopped: boolean };
+
+function syncBatchItem(batch: Batch, runId: string, status: string): Batch {
+  let changed = false;
+  const items = batch.items.map((item) => {
+    if (item.runId === runId && item.status !== status) {
+      changed = true;
+      return { ...item, status };
+    }
+    return item;
+  });
+  return changed ? { ...batch, items } : batch;
+}
+
+function batchTally(batch: Batch) {
+  let passed = 0;
+  let failed = 0;
+  let done = 0;
+  for (const item of batch.items) {
+    if (!TERMINAL_RUN_STATUSES.includes(item.status)) {
+      continue;
+    }
+    done += 1;
+    if (item.status === "passed") {
+      passed += 1;
+    } else if (item.status !== "cancelled") {
+      failed += 1;
+    }
+  }
+  return { done, total: batch.items.length, passed, failed };
+}
+
 function caseRowMeta(testCase: ProductCase) {
   const triage = [testCase.prompt.when.severity, testCase.prompt.when.category]
     .filter(Boolean)
@@ -348,6 +387,7 @@ export function Workbench({ productId }: { productId: string }) {
   const [expandedCaseIds, setExpandedCaseIds] = useState<Set<string>>(() => new Set());
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [testFiles, setTestFiles] = useState<string[]>([]);
+  const [batch, setBatch] = useState<Batch | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadProduct = useCallback(async () => {
@@ -452,6 +492,10 @@ export function Workbench({ productId }: { productId: string }) {
   );
 
   const productFolders = useMemo(() => uniqueFolderNames(product?.cases ?? []), [product]);
+  const untestedCases = useMemo(
+    () => (product?.cases ?? []).filter(isUntested),
+    [product],
+  );
 
   function toggleFolderCollapsed(name: string) {
     setCollapsedFolders((current) => {
@@ -530,7 +574,54 @@ export function Workbench({ productId }: { productId: string }) {
     }
   }, [runId, runStatus, loadProduct]);
 
+  useEffect(() => {
+    if (!run) {
+      return;
+    }
+    setBatch((current) => (current ? syncBatchItem(current, run.id, run.status) : current));
+  }, [run]);
+
+  useEffect(() => {
+    if (!product) {
+      return;
+    }
+    setBatch((current) => {
+      if (!current) {
+        return current;
+      }
+      let next = current;
+      for (const testCase of product.cases) {
+        for (const summary of testCase.runs) {
+          const updated = syncBatchItem(next, summary.id, summary.status);
+          if (updated !== next) {
+            next = updated;
+          }
+        }
+      }
+      return next;
+    });
+  }, [product]);
+
+  useEffect(() => {
+    if (!batch || batch.stopped || !runId || !runStatus || !TERMINAL_RUN_STATUSES.includes(runStatus)) {
+      return;
+    }
+    const index = batch.items.findIndex((item) => item.runId === runId);
+    const next = index >= 0 ? batch.items[index + 1] : undefined;
+    if (!next) {
+      return;
+    }
+    if ((selection?.kind === "run" || selection?.kind === "step") && selection.runId === next.runId) {
+      return;
+    }
+    setExpandedCaseIds((current) => new Set(current).add(next.caseId));
+    setSelection({ kind: "run", caseId: next.caseId, runId: next.runId });
+    setTab("browser");
+  }, [batch, runId, runStatus, selection]);
+
   const running = Boolean(runStatus && LIVE_RUN_STATUSES.includes(runStatus));
+  const batchLive = Boolean(batch && batch.items.some((item) => LIVE_RUN_STATUSES.includes(item.status)));
+  const tally = batch ? batchTally(batch) : null;
   const errorCounts = runErrorCounts(run);
   const video = run?.artifacts.find((artifact) => artifact.kind === "video");
   const selectedStep =
@@ -660,25 +751,99 @@ export function Workbench({ productId }: { productId: string }) {
   }
 
   async function stopRun() {
-    if (!run) {
+    setError(null);
+    const ids = batch
+      ? batch.items.filter((item) => !TERMINAL_RUN_STATUSES.includes(item.status)).map((item) => item.runId)
+      : run
+        ? [run.id]
+        : [];
+    setBatch((current) => (current ? { ...current, stopped: true } : current));
+    if (ids.length === 0) {
       return;
     }
-    setError(null);
     try {
-      const response = await fetch(`/api/runs/${run.id}/cancel`, { method: "POST" });
-      const data = (await response.json()) as { status?: string; error?: string };
-      if (!response.ok) {
-        throw new Error(data.error ?? "Could not stop the run");
+      await Promise.all(
+        ids.map(async (id) => {
+          const response = await fetch(`/api/runs/${id}/cancel`, { method: "POST" });
+          const data = (await response.json()) as { error?: string };
+          if (!response.ok) {
+            throw new Error(data.error ?? "Could not stop the run");
+          }
+        }),
+      );
+      setBatch((current) => {
+        if (!current) {
+          return current;
+        }
+        return {
+          ...current,
+          stopped: true,
+          items: current.items.map((item) =>
+            TERMINAL_RUN_STATUSES.includes(item.status) ? item : { ...item, status: "cancelled" },
+          ),
+        };
+      });
+      if (run && ids.includes(run.id)) {
+        await poll(run.id);
       }
-      await poll(run.id);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not stop the run");
+    }
+  }
+
+  async function startBatch(cases: ProductCase[]) {
+    if (cases.length === 0) {
+      return;
+    }
+    if (cases.length > 100) {
+      setError("Run at most 100 cases at a time");
+      return;
+    }
+    if (cases.length > 8 && !window.confirm(`Run ${cases.length} cases? They queue and run one at a time.`)) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/targets/${productId}/runs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caseIds: cases.map((item) => item.id) }),
+      });
+      const data = (await response.json()) as {
+        runs?: Array<{ id: string; caseId: string; status: string }>;
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not start runs");
+      }
+      const items = (data.runs ?? []).map((item) => ({
+        caseId: item.caseId,
+        runId: item.id,
+        status: item.status,
+      }));
+      const first = items[0];
+      if (!first) {
+        throw new Error("Runs were not created");
+      }
+      setBatch({ items, stopped: false });
+      await loadProduct();
+      setRun(null);
+      setExpandedCaseIds((current) => new Set(current).add(first.caseId));
+      setSelection({ kind: "run", caseId: first.caseId, runId: first.runId });
+      setTab("browser");
+      await poll(first.runId);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not start runs");
+    } finally {
+      setBusy(false);
     }
   }
 
   async function runCase(testCase: ProductCase) {
     setBusy(true);
     setError(null);
+    setBatch(null);
     try {
       const response = await fetch(`/api/cases/${testCase.id}/runs`, { method: "POST" });
       const data = (await response.json()) as { id?: string; error?: string };
@@ -721,6 +886,12 @@ export function Workbench({ productId }: { productId: string }) {
               {run.status}
             </span>
           ) : null}
+          {tally ? (
+            <span className="shrink-0 font-mono text-[11px] text-zinc-400">
+              {tally.done}/{tally.total} · {tally.passed} passed · {tally.failed} failed
+              {batch?.stopped ? " · stopped" : ""}
+            </span>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           {product ? (
@@ -747,34 +918,32 @@ export function Workbench({ productId }: { productId: string }) {
             </>
           ) : null}
           {selectedCase ? (
-            <>
-              <button
-                type="button"
-                disabled={busy || running}
-                onClick={() => void deleteCase(selectedCase)}
-                className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-red-300 disabled:opacity-40"
-              >
-                Delete
-              </button>
-              {running ? (
-                <button
-                  type="button"
-                  onClick={() => void stopRun()}
-                  className="rounded-md bg-red-300 px-3 py-1 text-xs font-medium text-zinc-950"
-                >
-                  Stop
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void runCase(selectedCase)}
-                  className="rounded-md bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-900 disabled:opacity-40"
-                >
-                  {busy ? "Starting…" : "Run case"}
-                </button>
-              )}
-            </>
+            <button
+              type="button"
+              disabled={busy || running || batchLive}
+              onClick={() => void deleteCase(selectedCase)}
+              className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-red-300 disabled:opacity-40"
+            >
+              Delete
+            </button>
+          ) : null}
+          {running || batchLive ? (
+            <button
+              type="button"
+              onClick={() => void stopRun()}
+              className="rounded-md bg-red-300 px-3 py-1 text-xs font-medium text-zinc-950"
+            >
+              Stop
+            </button>
+          ) : selectedCase ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void runCase(selectedCase)}
+              className="rounded-md bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-900 disabled:opacity-40"
+            >
+              {busy ? "Starting…" : "Run case"}
+            </button>
           ) : null}
         </div>
       </header>
@@ -857,6 +1026,32 @@ export function Workbench({ productId }: { productId: string }) {
                   </option>
                 ))}
               </select>
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                <button
+                  type="button"
+                  disabled={busy || running || batchLive || product.cases.length === 0}
+                  className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+                  onClick={() => void startBatch(product.cases)}
+                >
+                  Run all
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || running || batchLive || visibleCases.length === 0}
+                  className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+                  onClick={() => void startBatch(visibleCases)}
+                >
+                  Run visible
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || running || batchLive || untestedCases.length === 0}
+                  className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+                  onClick={() => void startBatch(untestedCases)}
+                >
+                  Run untested
+                </button>
+              </div>
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-auto py-1">
@@ -880,7 +1075,9 @@ export function Workbench({ productId }: { productId: string }) {
                         name={group.name}
                         count={group.cases.length}
                         collapsed={collapsed}
+                        runDisabled={busy || running || batchLive || group.cases.length === 0}
                         onToggle={() => toggleFolderCollapsed(group.name)}
+                        onRun={() => void startBatch(group.cases)}
                       />
                       {collapsed
                         ? null
@@ -921,7 +1118,9 @@ export function Workbench({ productId }: { productId: string }) {
                       name="Ungrouped"
                       count={folderGroups.ungrouped.length}
                       collapsed={collapsedFolders.has("ungrouped")}
+                      runDisabled={busy || running || batchLive || folderGroups.ungrouped.length === 0}
                       onToggle={() => toggleFolderCollapsed("ungrouped")}
+                      onRun={() => void startBatch(folderGroups.ungrouped)}
                     />
                     {collapsedFolders.has("ungrouped")
                       ? null
@@ -1210,26 +1409,40 @@ function FolderHeader({
   name,
   count,
   collapsed,
+  runDisabled,
   onToggle,
+  onRun,
 }: {
   name: string;
   count: number;
   collapsed: boolean;
+  runDisabled: boolean;
   onToggle: () => void;
+  onRun: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onToggle}
-      className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800/60"
-      aria-expanded={!collapsed}
-    >
-      <span className="w-3 text-[10px] text-zinc-600">{collapsed ? "▸" : "▾"}</span>
-      <span className="min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-        {name}
-      </span>
-      <span className="font-mono text-[10px] text-zinc-600">{count}</span>
-    </button>
+    <div className="flex items-stretch">
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800/60"
+        aria-expanded={!collapsed}
+      >
+        <span className="w-3 text-[10px] text-zinc-600">{collapsed ? "▸" : "▾"}</span>
+        <span className="min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+          {name}
+        </span>
+        <span className="font-mono text-[10px] text-zinc-600">{count}</span>
+      </button>
+      <button
+        type="button"
+        disabled={runDisabled}
+        onClick={onRun}
+        className="shrink-0 px-2 text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+      >
+        Run
+      </button>
+    </div>
   );
 }
 

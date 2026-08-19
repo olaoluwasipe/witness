@@ -13,7 +13,7 @@ Anyone with a product that has more than a handful of cases (RBAC vs UI vs uploa
 ## How to try it
 
 1. Open a case. When → **Folder** → type `RBAC` (combobox lists folders already on the product). Save.
-2. The left list shows a **RBAC** header. Collapse it. Ungrouped cases sit under **Ungrouped**.
+2. The left list shows a **RBAC** header. Collapse it, or **Run** that folder. Ungrouped cases sit under **Ungrouped**.
 3. Use **All personas** to show only `owner` or `anonymous visitor`.
 4. CSV: add a `folder` column (`suite` / `group` also work). Sample import fills `RBAC`, `UI responses`, and `Files`.
 

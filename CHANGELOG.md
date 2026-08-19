@@ -19,6 +19,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Batch runs** — Run all, Run visible, Run untested, or Run on a folder; progress in the header; Stop clears the rest of the queue.
 - **Case folders** — group cases under folder headers (`RBAC`, `UI responses`) and filter the explorer by persona.
 - **Copy run errors** — Copy all in the Errors drawer, or Copy on a single flow, console, or network row.
 - **Assumed fixtures** — fixture labels on When show on the run as `Assumed: …` so a failure is diagnosable.
