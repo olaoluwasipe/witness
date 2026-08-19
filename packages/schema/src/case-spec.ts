@@ -132,6 +132,7 @@ export const caseSpecSchema = z.object({
       useSavedLogin: z.boolean().optional(),
       severity: z.enum(["blocker", "high", "medium"]).optional(),
       category: z.string().optional(),
+      folder: z.string().optional(),
     })
     .optional(),
   steps: z.array(caseSpecStepSchema),

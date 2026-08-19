@@ -34,6 +34,9 @@ const HEADER_ALIASES: Record<string, keyof CsvCaseRow> = {
   assertions: "expects",
   severity: "severity",
   category: "category",
+  folder: "folder",
+  suite: "folder",
+  group: "folder",
 };
 
 type CsvCaseRow = {
@@ -46,15 +49,16 @@ type CsvCaseRow = {
   expects: string;
   severity: string;
   category: string;
+  folder: string;
 };
 
 export const SAMPLE_CASES_CSV = [
-  "title,route,persona,timing,fixtures,steps,expects,severity,category",
-  "hello,/fixtures/hello.html,anonymous visitor,,,navigate /fixtures/hello.html | click Say hello,Hello from WitnessAI,,",
-  'Sign in as owner,/login,owner,business hours,seeded owner account,"navigate /login | set Email = owner@example.com | set Password = secret | submit Sign in",Dashboard,high,scope',
-  'Sales cannot open admin,/admin,sales,,seeded sales account,"navigate /admin","status 403 /api/admin | Access denied",high,scope',
-  'Dismiss cookie banner,/dashboard,anonymous visitor,,,"navigate /dashboard | If Accept cookies | Yes: click Accept cookies | No: click Continue",url /dashboard,medium,ui-parity',
-  'Attach invoice,/invoices,owner,,seeded owner account,"navigate /invoices | click Upload | set Invoice as file = invoice.pdf | submit Save",Invoice uploaded,medium,audit',
+  "title,route,persona,timing,fixtures,steps,expects,severity,category,folder",
+  "hello,/fixtures/hello.html,anonymous visitor,,,navigate /fixtures/hello.html | click Say hello,Hello from WitnessAI,,,",
+  'Sign in as owner,/login,owner,business hours,seeded owner account,"navigate /login | set Email = owner@example.com | set Password = secret | submit Sign in",Dashboard,high,scope,RBAC',
+  'Sales cannot open admin,/admin,sales,,seeded sales account,"navigate /admin","status 403 /api/admin | Access denied",high,scope,RBAC',
+  'Dismiss cookie banner,/dashboard,anonymous visitor,,,"navigate /dashboard | If Accept cookies | Yes: click Accept cookies | No: click Continue",url /dashboard,medium,ui-parity,UI responses',
+  'Attach invoice,/invoices,owner,,seeded owner account,"navigate /invoices | click Upload | set Invoice as file = invoice.pdf | submit Save",Invoice uploaded,medium,audit,Files',
 ].join("\n");
 
 export function parseCsv(text: string, delimiter = detectDelimiter(text)): string[][] {
@@ -218,6 +222,7 @@ export function parseCaseCsv(text: string): CasePrompt[] {
       expects: "",
       severity: "",
       category: "",
+      folder: "",
     };
     columns.forEach((column, columnIndex) => {
       if (!column) {
@@ -267,6 +272,7 @@ function rowToPrompt(row: CsvCaseRow): CasePrompt {
       fixtures: parseFixtures(row.fixtures),
       ...(parseSeverity(row.severity) ? { severity: parseSeverity(row.severity) } : {}),
       ...(row.category.trim() ? { category: row.category.trim() } : {}),
+      ...(row.folder.trim() ? { folder: row.folder.trim() } : {}),
     },
     what: {
       title: row.title,

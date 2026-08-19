@@ -104,6 +104,7 @@ export function CaseForm({
   readOnly,
   personas = [],
   files = [],
+  folders = [],
 }: {
   prompt: CasePrompt;
   onChange?: (prompt: CasePrompt) => void;
@@ -113,10 +114,12 @@ export function CaseForm({
   readOnly?: boolean;
   personas?: string[];
   files?: string[];
+  folders?: string[];
 }) {
   const disabled = Boolean(readOnly);
   const categoryListId = useId();
   const personaListId = useId();
+  const folderListId = useId();
 
   function update(next: CasePrompt) {
     onChange?.(next);
@@ -237,6 +240,26 @@ export function CaseForm({
             <datalist id={categoryListId}>
               {CASE_CATEGORIES.map((category) => (
                 <option key={category} value={category} />
+              ))}
+            </datalist>
+          </Field>
+          <Field label="Folder">
+            <input
+              disabled={disabled}
+              list={folderListId}
+              value={prompt.when.folder ?? ""}
+              onChange={(event) =>
+                update({
+                  ...prompt,
+                  when: { ...prompt.when, folder: event.target.value || undefined },
+                })
+              }
+              placeholder="RBAC"
+              className={inputClass}
+            />
+            <datalist id={folderListId}>
+              {folders.map((name) => (
+                <option key={name} value={name} />
               ))}
             </datalist>
           </Field>

@@ -19,6 +19,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Case folders** — group cases under folder headers (`RBAC`, `UI responses`) and filter the explorer by persona.
 - **Copy run errors** — Copy all in the Errors drawer, or Copy on a single flow, console, or network row.
 - **Assumed fixtures** — fixture labels on When show on the run as `Assumed: …` so a failure is diagnosable.
 - **Test files** — product Files library; a set step with kind file uploads that file into the page input.

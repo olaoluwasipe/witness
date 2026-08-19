@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { CasePrompt, CasePromptStep, RedactedLoginCatalog } from "@witnessai/schema";
+import { isAnonymousPersona, type CasePrompt, type CasePromptStep, type RedactedLoginCatalog } from "@witnessai/schema";
 import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
 import { FilesPanel } from "@/components/files-panel";
 import { rememberProduct } from "@/lib/recents";
@@ -202,6 +202,51 @@ function runErrorCounts(run: Run | null) {
   const network = asList<NetworkFailure>(run.networkFailures).length;
   return { flow, console: consoleCount, network, total: flow + consoleCount + network };
 }
+function caseFolderName(testCase: ProductCase) {
+  return testCase.prompt.when.folder?.trim() ?? "";
+}
+
+function casePersonaLabel(testCase: ProductCase) {
+  const persona = testCase.prompt.when.persona;
+  return isAnonymousPersona(persona) ? "anonymous visitor" : (persona?.trim() || "anonymous visitor");
+}
+
+function uniqueFolderNames(cases: ProductCase[]) {
+  const names = new Map<string, string>();
+  for (const item of cases) {
+    const folder = caseFolderName(item);
+    if (!folder) {
+      continue;
+    }
+    const key = folder.toLowerCase();
+    if (!names.has(key)) {
+      names.set(key, folder);
+    }
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
+}
+
+function uniquePersonaLabels(cases: ProductCase[], catalog: string[]) {
+  const names = new Map<string, string>();
+  function add(raw: string) {
+    const label = isAnonymousPersona(raw) ? "anonymous visitor" : raw.trim();
+    if (!label) {
+      return;
+    }
+    const key = label.toLowerCase();
+    if (!names.has(key)) {
+      names.set(key, label);
+    }
+  }
+  for (const item of cases) {
+    add(item.prompt.when.persona ?? "");
+  }
+  for (const name of catalog) {
+    add(name);
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
+}
+
 function caseRowMeta(testCase: ProductCase) {
   const triage = [testCase.prompt.when.severity, testCase.prompt.when.category]
     .filter(Boolean)
@@ -299,7 +344,9 @@ export function Workbench({ productId }: { productId: string }) {
   const [draft, setDraft] = useState<CasePrompt>(emptyPrompt("/"));
   const [sourceEnglish, setSourceEnglish] = useState("");
   const [caseQuery, setCaseQuery] = useState("");
+  const [personaFilter, setPersonaFilter] = useState("");
   const [expandedCaseIds, setExpandedCaseIds] = useState<Set<string>>(() => new Set());
+  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [testFiles, setTestFiles] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -355,15 +402,68 @@ export function Workbench({ productId }: { productId: string }) {
       return [];
     }
     const query = caseQuery.trim().toLowerCase();
-    if (!query) {
-      return product.cases;
-    }
-    return product.cases.filter(
-      (item) =>
+    const persona = personaFilter.trim().toLowerCase();
+    return product.cases.filter((item) => {
+      if (persona && casePersonaLabel(item).toLowerCase() !== persona) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return (
         item.title.toLowerCase().includes(query) ||
-        item.sourceEnglish.toLowerCase().includes(query),
-    );
-  }, [product, caseQuery]);
+        item.sourceEnglish.toLowerCase().includes(query) ||
+        caseFolderName(item).toLowerCase().includes(query)
+      );
+    });
+  }, [product, caseQuery, personaFilter]);
+
+  const folderGroups = useMemo(() => {
+    const named = new Map<string, ProductCase[]>();
+    const ungrouped: ProductCase[] = [];
+    for (const item of visibleCases) {
+      const folder = caseFolderName(item);
+      if (!folder) {
+        ungrouped.push(item);
+        continue;
+      }
+      const key = folder.toLowerCase();
+      const current = named.get(key);
+      if (current) {
+        current.push(item);
+      } else {
+        named.set(key, [item]);
+      }
+    }
+    const folders = uniqueFolderNames(visibleCases).map((name) => ({
+      name,
+      cases: named.get(name.toLowerCase()) ?? [],
+    }));
+    return {
+      hasFolders: folders.length > 0,
+      folders,
+      ungrouped,
+    };
+  }, [visibleCases]);
+
+  const personaOptions = useMemo(
+    () => uniquePersonaLabels(product?.cases ?? [], product?.loginRecipe?.personas.map((entry) => entry.name) ?? []),
+    [product],
+  );
+
+  const productFolders = useMemo(() => uniqueFolderNames(product?.cases ?? []), [product]);
+
+  function toggleFolderCollapsed(name: string) {
+    setCollapsedFolders((current) => {
+      const next = new Set(current);
+      if (next.has(name.toLowerCase())) {
+        next.delete(name.toLowerCase());
+      } else {
+        next.add(name.toLowerCase());
+      }
+      return next;
+    });
+  }
 
   function toggleCaseExpanded(caseId: string) {
     setExpandedCaseIds((current) => {
@@ -736,7 +836,7 @@ export function Workbench({ productId }: { productId: string }) {
             }}
           />
           {product && product.cases.length > 0 ? (
-            <div className="border-b border-zinc-800 px-3 py-2">
+            <div className="flex flex-col gap-2 border-b border-zinc-800 px-3 py-2">
               <input
                 value={caseQuery}
                 onChange={(event) => setCaseQuery(event.target.value)}
@@ -744,6 +844,19 @@ export function Workbench({ productId }: { productId: string }) {
                 aria-label="Search cases"
                 className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500"
               />
+              <select
+                value={personaFilter}
+                onChange={(event) => setPersonaFilter(event.target.value)}
+                aria-label="Filter by persona"
+                className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+              >
+                <option value="">All personas</option>
+                {personaOptions.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-auto py-1">
@@ -754,108 +867,124 @@ export function Workbench({ productId }: { productId: string }) {
                 No cases yet. Paste English, add a case, or upload a CSV.
               </p>
             ) : visibleCases.length === 0 ? (
-              <p className="px-3 py-2 text-xs text-zinc-500">No cases match that search.</p>
-            ) : (
-              visibleCases.map((testCase) => {
-                const expanded = expandedCaseIds.has(testCase.id);
-                return (
-                <div key={testCase.id}>
-                  <div className="flex items-stretch">
-                    <button
-                      type="button"
-                      disabled={testCase.runs.length === 0}
-                      aria-label={expanded ? `Hide runs for ${testCase.title}` : `Show runs for ${testCase.title}`}
-                      aria-expanded={expanded}
-                      onClick={() => toggleCaseExpanded(testCase.id)}
-                      className="flex w-6 shrink-0 items-center justify-center text-[10px] text-zinc-600 hover:text-zinc-300 disabled:opacity-0"
-                    >
-                      {expanded ? "▾" : "▸"}
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <TreeButton
-                        active={selection?.kind === "case" && selection.caseId === testCase.id}
-                        depth={0}
-                        compact
-                        label={testCase.title}
-                        meta={caseRowMeta(testCase)}
-                        metaClass={statusTone(testCase.status)}
-                        onClick={() => {
-                          setDraft(copyPrompt(testCase.prompt));
-                          setSourceEnglish(testCase.sourceEnglish);
-                          setSelection({ kind: "case", caseId: testCase.id });
-                          setTab("case");
-                          setRun(null);
-                        }}
+              <p className="px-3 py-2 text-xs text-zinc-500">
+                {personaFilter ? "No cases match that persona." : "No cases match that search."}
+              </p>
+            ) : folderGroups.hasFolders ? (
+              <>
+                {folderGroups.folders.map((group) => {
+                  const collapsed = collapsedFolders.has(group.name.toLowerCase());
+                  return (
+                    <div key={group.name.toLowerCase()}>
+                      <FolderHeader
+                        name={group.name}
+                        count={group.cases.length}
+                        collapsed={collapsed}
+                        onToggle={() => toggleFolderCollapsed(group.name)}
                       />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-label={`Duplicate ${testCase.title}`}
-                      title="Duplicate case"
-                      onClick={() => void duplicateCase(testCase)}
-                      className="flex w-7 shrink-0 items-center justify-center text-zinc-600 hover:text-zinc-200 disabled:opacity-40"
-                    >
-                      <DuplicateIcon />
-                    </button>
-                  </div>
-                  {expanded
-                    ? testCase.runs.map((summary) => (
-                    <div key={summary.id}>
-                      <TreeButton
-                        active={
-                          Boolean(
-                            selection &&
-                              "runId" in selection &&
-                              selection.runId === summary.id &&
-                              selection.kind === "run",
-                          )
-                        }
-                        depth={1}
-                        label={`run ${shortId(summary.id)}`}
-                        meta={summary.status}
-                        metaClass={statusTone(summary.status)}
-                        onClick={() => {
-                          setSelection({
-                            kind: "run",
-                            caseId: testCase.id,
-                            runId: summary.id,
-                          });
-                          setTab("browser");
-                        }}
-                      />
-                      {run &&
-                      selection &&
-                      "runId" in selection &&
-                      selection.runId === summary.id
-                        ? run.steps.map((step) => (
-                            <TreeButton
-                              key={step.id}
-                              active={
-                                selection.kind === "step" && selection.stepId === step.id
-                              }
-                              depth={2}
-                              label={`${stepKind(step)}  ${stepLabel(step)}`}
-                              meta={stepMeta(step)}
-                              metaClass={statusTone(stepMeta(step))}
-                              onClick={() => {
-                                setSelection({
-                                  kind: "step",
-                                  caseId: testCase.id,
-                                  runId: summary.id,
-                                  stepId: step.id,
-                                });
+                      {collapsed
+                        ? null
+                        : group.cases.map((testCase) => (
+                            <ExplorerCase
+                              key={testCase.id}
+                              testCase={testCase}
+                              depth={1}
+                              selection={selection}
+                              run={run}
+                              busy={busy}
+                              expanded={expandedCaseIds.has(testCase.id)}
+                              onToggleRuns={() => toggleCaseExpanded(testCase.id)}
+                              onSelectCase={() => {
+                                setDraft(copyPrompt(testCase.prompt));
+                                setSourceEnglish(testCase.sourceEnglish);
+                                setSelection({ kind: "case", caseId: testCase.id });
+                                setTab("case");
+                                setRun(null);
+                              }}
+                              onDuplicate={() => void duplicateCase(testCase)}
+                              onSelectRun={(runId) => {
+                                setSelection({ kind: "run", caseId: testCase.id, runId });
+                                setTab("browser");
+                              }}
+                              onSelectStep={(runId, stepId) => {
+                                setSelection({ kind: "step", caseId: testCase.id, runId, stepId });
                                 setTab("browser");
                               }}
                             />
-                          ))
-                        : null}
+                          ))}
                     </div>
-                  ))
-                    : null}
-                </div>
-                );
-              })
+                  );
+                })}
+                {folderGroups.ungrouped.length > 0 ? (
+                  <div>
+                    <FolderHeader
+                      name="Ungrouped"
+                      count={folderGroups.ungrouped.length}
+                      collapsed={collapsedFolders.has("ungrouped")}
+                      onToggle={() => toggleFolderCollapsed("ungrouped")}
+                    />
+                    {collapsedFolders.has("ungrouped")
+                      ? null
+                      : folderGroups.ungrouped.map((testCase) => (
+                          <ExplorerCase
+                            key={testCase.id}
+                            testCase={testCase}
+                            depth={1}
+                            selection={selection}
+                            run={run}
+                            busy={busy}
+                            expanded={expandedCaseIds.has(testCase.id)}
+                            onToggleRuns={() => toggleCaseExpanded(testCase.id)}
+                            onSelectCase={() => {
+                              setDraft(copyPrompt(testCase.prompt));
+                              setSourceEnglish(testCase.sourceEnglish);
+                              setSelection({ kind: "case", caseId: testCase.id });
+                              setTab("case");
+                              setRun(null);
+                            }}
+                            onDuplicate={() => void duplicateCase(testCase)}
+                            onSelectRun={(runId) => {
+                              setSelection({ kind: "run", caseId: testCase.id, runId });
+                              setTab("browser");
+                            }}
+                            onSelectStep={(runId, stepId) => {
+                              setSelection({ kind: "step", caseId: testCase.id, runId, stepId });
+                              setTab("browser");
+                            }}
+                          />
+                        ))}
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              visibleCases.map((testCase) => (
+                <ExplorerCase
+                  key={testCase.id}
+                  testCase={testCase}
+                  depth={0}
+                  selection={selection}
+                  run={run}
+                  busy={busy}
+                  expanded={expandedCaseIds.has(testCase.id)}
+                  onToggleRuns={() => toggleCaseExpanded(testCase.id)}
+                  onSelectCase={() => {
+                    setDraft(copyPrompt(testCase.prompt));
+                    setSourceEnglish(testCase.sourceEnglish);
+                    setSelection({ kind: "case", caseId: testCase.id });
+                    setTab("case");
+                    setRun(null);
+                  }}
+                  onDuplicate={() => void duplicateCase(testCase)}
+                  onSelectRun={(runId) => {
+                    setSelection({ kind: "run", caseId: testCase.id, runId });
+                    setTab("browser");
+                  }}
+                  onSelectStep={(runId, stepId) => {
+                    setSelection({ kind: "step", caseId: testCase.id, runId, stepId });
+                    setTab("browser");
+                  }}
+                />
+              ))
             )}
           </div>
         </aside>
@@ -907,6 +1036,7 @@ export function Workbench({ productId }: { productId: string }) {
                 setSourceEnglish={setSourceEnglish}
                 busy={busy}
                 files={testFiles}
+                folders={productFolders}
                 onSaveCase={() => void saveCase()}
               />
             ) : null}
@@ -955,6 +1085,7 @@ function CasePane({
   setSourceEnglish,
   busy,
   files,
+  folders,
   onSaveCase,
 }: {
   selection: Selection | null;
@@ -966,6 +1097,7 @@ function CasePane({
   setSourceEnglish: (value: string) => void;
   busy: boolean;
   files: string[];
+  folders: string[];
   onSaveCase: () => void;
 }) {
   const [parseError, setParseError] = useState<string | null>(null);
@@ -1035,6 +1167,7 @@ function CasePane({
           busy={busy}
           submitLabel={testCase ? "Save changes" : "Save case"}
           personas={product?.loginRecipe?.personas.map((entry) => entry.name) ?? []}
+          folders={folders}
           files={files}
         />
       </div>
@@ -1073,6 +1206,126 @@ function DuplicateIcon() {
   );
 }
 
+function FolderHeader({
+  name,
+  count,
+  collapsed,
+  onToggle,
+}: {
+  name: string;
+  count: number;
+  collapsed: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-zinc-800/60"
+      aria-expanded={!collapsed}
+    >
+      <span className="w-3 text-[10px] text-zinc-600">{collapsed ? "▸" : "▾"}</span>
+      <span className="min-w-0 flex-1 truncate text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+        {name}
+      </span>
+      <span className="font-mono text-[10px] text-zinc-600">{count}</span>
+    </button>
+  );
+}
+
+function ExplorerCase({
+  testCase,
+  depth,
+  selection,
+  run,
+  busy,
+  expanded,
+  onToggleRuns,
+  onSelectCase,
+  onDuplicate,
+  onSelectRun,
+  onSelectStep,
+}: {
+  testCase: ProductCase;
+  depth: number;
+  selection: Selection | null;
+  run: Run | null;
+  busy: boolean;
+  expanded: boolean;
+  onToggleRuns: () => void;
+  onSelectCase: () => void;
+  onDuplicate: () => void;
+  onSelectRun: (runId: string) => void;
+  onSelectStep: (runId: string, stepId: string) => void;
+}) {
+  return (
+    <div>
+      <div className="flex items-stretch">
+        <button
+          type="button"
+          disabled={testCase.runs.length === 0}
+          aria-label={expanded ? `Hide runs for ${testCase.title}` : `Show runs for ${testCase.title}`}
+          aria-expanded={expanded}
+          onClick={onToggleRuns}
+          className="flex w-6 shrink-0 items-center justify-center text-[10px] text-zinc-600 hover:text-zinc-300 disabled:opacity-0"
+        >
+          {expanded ? "▾" : "▸"}
+        </button>
+        <div className="min-w-0 flex-1">
+          <TreeButton
+            active={selection?.kind === "case" && selection.caseId === testCase.id}
+            depth={depth}
+            compact
+            label={testCase.title}
+            meta={caseRowMeta(testCase)}
+            metaClass={statusTone(testCase.status)}
+            onClick={onSelectCase}
+          />
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          aria-label={`Duplicate ${testCase.title}`}
+          title="Duplicate case"
+          onClick={onDuplicate}
+          className="flex w-7 shrink-0 items-center justify-center text-zinc-600 hover:text-zinc-200 disabled:opacity-40"
+        >
+          <DuplicateIcon />
+        </button>
+      </div>
+      {expanded
+        ? testCase.runs.map((summary) => (
+            <div key={summary.id}>
+              <TreeButton
+                active={Boolean(
+                  selection && "runId" in selection && selection.runId === summary.id && selection.kind === "run",
+                )}
+                depth={depth + 1}
+                label={`run ${shortId(summary.id)}`}
+                meta={summary.status}
+                metaClass={statusTone(summary.status)}
+                onClick={() => onSelectRun(summary.id)}
+              />
+              {run && selection && "runId" in selection && selection.runId === summary.id
+                ? run.steps.map((step) => (
+                    <TreeButton
+                      key={step.id}
+                      active={selection.kind === "step" && selection.stepId === step.id}
+                      depth={depth + 2}
+                      label={`${stepKind(step)}  ${stepLabel(step)}`}
+                      meta={stepMeta(step)}
+                      metaClass={statusTone(stepMeta(step))}
+                      onClick={() => onSelectStep(summary.id, step.id)}
+                    />
+                  ))
+                : null}
+            </div>
+          ))
+        : null}
+    </div>
+  );
+}
+
 function TreeButton({
   active,
   depth,
@@ -1097,7 +1350,7 @@ function TreeButton({
       className={`flex w-full items-center gap-2 py-1 pr-3 text-left text-xs ${
         active ? "bg-zinc-800 text-zinc-50" : "text-zinc-400 hover:bg-zinc-800/60"
       }`}
-      style={{ paddingLeft: compact ? 4 : 12 + depth * 14 }}
+      style={{ paddingLeft: (compact ? 4 : 12) + depth * 14 }}
     >
       <span className="min-w-0 flex-1 truncate font-mono">{label}</span>
       {meta ? (

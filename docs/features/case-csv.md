@@ -2,7 +2,7 @@
 
 ## What it does
 
-Upload a CSV or TSV of cases. Each row becomes a What/When/Where prompt you can edit in the form. Comma vs tab is detected from the header (more tabs than commas → TSV). Extra columns are ignored. Optional `severity` (`blocker`, `high`, `medium`) and `category` (free text; suggestions: `escalation`, `scope`, `tenant`, `ui-parity`, `audit`) show on the case form and explorer.
+Upload a CSV or TSV of cases. Each row becomes a What/When/Where prompt you can edit in the form. Comma vs tab is detected from the header (more tabs than commas → TSV). Extra columns are ignored. Optional `severity` (`blocker`, `high`, `medium`), `category` (free text; suggestions: `escalation`, `scope`, `tenant`, `ui-parity`, `audit`), and `folder` (`RBAC`, `UI responses`; aliases `suite`, `group`) show on the case form and explorer.
 
 The form and CSV write the same `CasePrompt`. Anything you import can be added, edited, or removed in the case form without going back to the spreadsheet.
 
@@ -16,7 +16,7 @@ Anyone bulk-importing cases instead of filling the form one by one.
 
 ## How to try it
 
-**Form:** Add case → fill Where / When (persona, severity, category, fixtures) / What (steps, If, expects) → Save.
+**Form:** Add case → fill Where / When (persona, folder, severity, category, fixtures) / What (steps, If, expects) → Save.
 
 **CSV:** Download the sample from the workbench (**Download sample CSV** or `GET /api/fixtures/sample-cases`). **Upload CSV** on a product. Open a case and edit the same fields in the form.
 
