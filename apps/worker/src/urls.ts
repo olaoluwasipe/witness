@@ -1,5 +1,5 @@
 export function resolveTargetUrl(baseUrl: string, route?: string) {
-  const base = baseUrl.trim() || "http://localhost:3000";
+  const base = baseUrl.trim() || "http://localhost:3201";
   if (!route || route.trim() === "") {
     return stripTrailingSlash(base);
   }

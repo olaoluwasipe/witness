@@ -6,6 +6,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **Local ports** — the control plane is `3201`; MinIO is `9031` (API) and `9032` (console) so they clash less with other local software.
 - **Target kind** — **as** is a searchable combobox (inputs, headings, landmarks, parent/child relatives), not a short dropdown.
 - **Run errors** — failures live only in the Errors drawer, not above the browser frame.
 - **Run log** — If checks show as `if` with yes/no; skipped navigates use the route you set; sidebar verbs match the form (`navigate`, `set`, `choose`).

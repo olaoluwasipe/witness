@@ -2,7 +2,7 @@ import { DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export function createS3() {
-  const endpoint = process.env.S3_ENDPOINT ?? "http://localhost:9000";
+  const endpoint = process.env.S3_ENDPOINT ?? "http://localhost:9031";
   return new S3Client({
     region: process.env.S3_REGION ?? "us-east-1",
     endpoint,
@@ -24,7 +24,7 @@ export async function presignGet(key: string, expiresIn = 3600) {
 }
 
 export function publicObjectUrl(key: string) {
-  const endpoint = (process.env.S3_ENDPOINT ?? "http://localhost:9000").replace(/\/$/, "");
+  const endpoint = (process.env.S3_ENDPOINT ?? "http://localhost:9031").replace(/\/$/, "");
   const bucket = s3Bucket();
   return `${endpoint}/${bucket}/${key}`;
 }

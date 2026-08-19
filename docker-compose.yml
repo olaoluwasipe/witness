@@ -32,8 +32,8 @@ services:
       MINIO_ROOT_USER: witness
       MINIO_ROOT_PASSWORD: witnesssecret
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "9031:9000"
+      - "9032:9001"
     volumes:
       - minio_data:/data
   minio-init:

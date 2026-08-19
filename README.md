@@ -29,7 +29,7 @@ pnpm db:migrate
 pnpm dev
 ```
 
-Open [http://localhost:3000/runs/hello](http://localhost:3000/runs/hello) and click **Run hello**.
+Open [http://localhost:3201/runs/hello](http://localhost:3201/runs/hello) and click **Run hello**.
 
 That enqueues a BullMQ job. The worker loads `/fixtures/hello.html`, clicks the button, then writes:
 
@@ -37,7 +37,7 @@ That enqueues a BullMQ job. The worker loads `/fixtures/hello.html`, clicks the 
 - a screenshot
 - a WebM video
 
-Artifacts land in MinIO (`http://localhost:9001`, user `witness` / `witnesssecret`). The hello page polls the run and plays the video.
+Artifacts land in MinIO (`http://localhost:9032`, user `witness` / `witnesssecret`). The hello page polls the run and plays the video.
 
 ## Environment
 
@@ -45,8 +45,8 @@ Artifacts land in MinIO (`http://localhost:9001`, user `witness` / `witnesssecre
 | --- | --- |
 | `DATABASE_URL` | Postgres (`localhost:5433` via Compose; host 5432 is often already taken) |
 | `REDIS_URL` | BullMQ |
-| `S3_*` | MinIO |
-| `WEB_URL` | Where the worker loads the hello fixture |
+| `S3_*` | MinIO (API `localhost:9031`, console `localhost:9032`) |
+| `WEB_URL` | Control plane (`http://localhost:3201`); worker loads the hello fixture from here |
 | `TARGET_TZ` | `Africa/Lagos` (relative times later) |
 | `DEV_AUTH_BYPASS` | Skip Clerk until keys exist |
 | `AI_PROVIDER` / `AI_BASE_URL` / `AI_API_KEY` | Unused until CaseSpec parsing |

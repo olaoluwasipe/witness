@@ -539,7 +539,7 @@ function loadSpecAndTarget(record: {
     : HELLO_SPEC;
   const row = record.case?.target ?? record.target;
   const baseUrl =
-    row?.baseUrl ?? process.env.WEB_URL ?? "http://localhost:3000";
+    row?.baseUrl ?? process.env.WEB_URL ?? "http://localhost:3201";
 
   return {
     spec,

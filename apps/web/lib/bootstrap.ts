@@ -33,6 +33,7 @@ export async function ensureWorkspace() {
     workspace = await prisma.workspace.create({ data: { name: "Local" } });
   }
 
+  const webUrl = process.env.WEB_URL ?? "http://localhost:3201";
   let helloTarget = await prisma.target.findFirst({
     where: { workspaceId: workspace.id, name: "Hello fixture" },
   });
@@ -41,8 +42,16 @@ export async function ensureWorkspace() {
       data: {
         workspaceId: workspace.id,
         name: "Hello fixture",
-        baseUrl: process.env.WEB_URL ?? "http://localhost:3000",
+        baseUrl: webUrl,
       },
+    });
+  } else if (
+    /^https?:\/\/localhost:(3000|3001)\/?$/i.test(helloTarget.baseUrl) &&
+    helloTarget.baseUrl !== webUrl
+  ) {
+    helloTarget = await prisma.target.update({
+      where: { id: helloTarget.id },
+      data: { baseUrl: webUrl },
     });
   }
 
