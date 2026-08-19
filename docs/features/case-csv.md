@@ -25,4 +25,4 @@ The form and CSV write the same `CasePrompt`. Prefer comma in committed samples.
 ## Known gaps
 
 - Fixtures are labels only (you seed the app).
-- Stronger expects (`url`, `http_status`, `element_count`) land in a later slice.
+- Stronger expects (`url`, `http_status`, `element_count`) are edited in the form; see `case-expects.md`.

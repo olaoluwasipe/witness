@@ -6,6 +6,7 @@ export {
   caseSpecSchema,
   guardLabel,
   parseGuardPhrase,
+  parseCheckPhrase,
   splitGuardPrefix,
   stepGuardSchema,
   targetKindSchema,

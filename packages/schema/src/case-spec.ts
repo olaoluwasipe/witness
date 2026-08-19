@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { targetKindSchema } from "./target-kind";
+import { targetKindSchema, splitTargetKind } from "./target-kind";
 
 export {
   TARGET_KIND_DEFS,
@@ -30,6 +30,23 @@ export const caseExpectSchema = z.discriminatedUnion("kind", [
     value: z.string(),
   }),
   z.object({
+    kind: z.literal("url"),
+    value: z.string().min(1),
+    match: z.enum(["contains", "equals"]).optional(),
+  }),
+  z.object({
+    kind: z.literal("http_status"),
+    status: z.number().int(),
+    url: z.string().min(1),
+    method: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("element_count"),
+    target: z.string().min(1),
+    count: z.number().int().nonnegative(),
+    as: targetKindSchema.optional(),
+  }),
+  z.object({
     kind: z.literal("no_js_errors"),
   }),
 ]);
@@ -43,6 +60,23 @@ export const stepGuardSchema = z.discriminatedUnion("kind", [
     kind: z.literal("field_or_text"),
     target: z.string(),
     value: z.string(),
+  }),
+  z.object({
+    kind: z.literal("url"),
+    value: z.string().min(1),
+    match: z.enum(["contains", "equals"]).optional(),
+  }),
+  z.object({
+    kind: z.literal("http_status"),
+    status: z.number().int(),
+    url: z.string().min(1),
+    method: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal("element_count"),
+    target: z.string().min(1),
+    count: z.number().int().nonnegative(),
+    as: targetKindSchema.optional(),
   }),
 ]);
 
@@ -122,6 +156,15 @@ export function activeGuard(guard?: StepGuard): StepGuard | undefined {
   if (guard.kind === "field_or_text" && (!guard.target.trim() || !guard.value.trim())) {
     return undefined;
   }
+  if (guard.kind === "url" && !guard.value.trim()) {
+    return undefined;
+  }
+  if (guard.kind === "http_status" && (!guard.url.trim() || !Number.isFinite(guard.status))) {
+    return undefined;
+  }
+  if (guard.kind === "element_count" && !guard.target.trim()) {
+    return undefined;
+  }
   return guard;
 }
 
@@ -165,6 +208,10 @@ export function isOpenConditional(line: string): boolean {
 }
 
 export function parseGuardPhrase(phrase: string): StepGuard {
+  return parseCheckPhrase(phrase);
+}
+
+export function parseCheckPhrase(phrase: string): StepGuard {
   const cleaned = collapseSpace(phrase)
     .replace(/\s+is\s+(visible|shown|present)$/i, "")
     .replace(/(?<!already)\s+exists$/i, "")
@@ -172,6 +219,33 @@ export function parseGuardPhrase(phrase: string): StepGuard {
     .trim();
   if (!cleaned) {
     throw new Error("A guard needs some text to look for");
+  }
+  const status = cleaned.match(/^status\s+(\d{3})\s+(?:(get|post|put|patch|delete|head)\s+)?(.+)$/i);
+  if (status?.[1] && status[3]) {
+    return {
+      kind: "http_status",
+      status: Number(status[1]),
+      url: status[3].trim(),
+      ...(status[2] ? { method: status[2].toUpperCase() } : {}),
+    };
+  }
+  const urlEquals = cleaned.match(/^url\s+equals\s+(.+)$/i);
+  if (urlEquals?.[1]) {
+    return { kind: "url", value: urlEquals[1].trim(), match: "equals" };
+  }
+  const url = cleaned.match(/^url\s+(.+)$/i);
+  if (url?.[1]) {
+    return { kind: "url", value: url[1].trim(), match: "contains" };
+  }
+  const count = cleaned.match(/^count\s+(\d+)\s+(.+)$/i);
+  if (count?.[1] && count[2]) {
+    const { rest, as } = splitTargetKind(` ${count[2].trim()}`);
+    return {
+      kind: "element_count",
+      target: (rest || count[2]).trim(),
+      count: Number(count[1]),
+      ...(as ? { as } : {}),
+    };
   }
   const field = cleaned.match(/^(.+?)\s+is\s+(.+)$/i);
   if (field?.[1] && field[2] && field[1].split(/\s+/).length <= 4) {
@@ -184,7 +258,16 @@ export function guardLabel(guard: StepGuard): string {
   if (guard.kind === "visible_text") {
     return guard.texts.join(", ");
   }
-  return `${guard.target} is ${guard.value}`;
+  if (guard.kind === "field_or_text") {
+    return `${guard.target} is ${guard.value}`;
+  }
+  if (guard.kind === "url") {
+    return `url ${guard.match === "equals" ? "equals " : ""}${guard.value}`;
+  }
+  if (guard.kind === "http_status") {
+    return `status ${guard.status}${guard.method ? ` ${guard.method}` : ""} ${guard.url}`;
+  }
+  return `count ${guard.count} ${guard.target}${guard.as ? ` as ${guard.as}` : ""}`;
 }
 
 export function splitGuardPrefix(

@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, CASE_CATEGORIES, CASE_SEVERITIES, isAnonymousPersona, shouldUseSavedLogin } from "@witnessai/schema";
 import { KindCombobox } from "./kind-combobox";
+import { CheckEditor, ExpectEditor, emptyCheck } from "./check-editor";
 
 const INTENTS = ["navigate", "click", "choose", "set", "submit", "wait", "assert"] as const;
 
@@ -114,40 +115,9 @@ export function CaseForm({
   const disabled = Boolean(readOnly);
   const categoryListId = useId();
   const personaListId = useId();
-  const visibleText = prompt.what.expects
-    .filter((expect) => expect.kind === "visible_text")
-    .flatMap((expect) => expect.texts)
-    .join("\n");
-  const [expectText, setExpectText] = useState(visibleText);
-  const lastCanonical = useRef(visibleText);
-
-  useEffect(() => {
-    if (visibleText !== lastCanonical.current) {
-      setExpectText(visibleText);
-      lastCanonical.current = visibleText;
-    }
-  }, [visibleText]);
 
   function update(next: CasePrompt) {
     onChange?.(next);
-  }
-
-  function setExpectsFromText(text: string) {
-    setExpectText(text);
-    const texts = text
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
-    lastCanonical.current = texts.join("\n");
-    const noJs = prompt.what.expects.some((expect) => expect.kind === "no_js_errors");
-    const expects: CasePrompt["what"]["expects"] = [];
-    if (texts.length > 0) {
-      expects.push({ kind: "visible_text", texts });
-    }
-    if (noJs) {
-      expects.push({ kind: "no_js_errors" });
-    }
-    update({ ...prompt, what: { ...prompt.what, expects } });
   }
 
   return (
@@ -375,38 +345,11 @@ export function CaseForm({
           minCount={1}
           onChange={(steps) => update({ ...prompt, what: { ...prompt.what, steps } })}
         />
-        <div className="flex flex-col gap-1">
-          <span className="text-xs text-zinc-500">Expect to see (one phrase per line)</span>
-          <textarea
-            disabled={disabled}
-            value={expectText}
-            onChange={(event) => setExpectsFromText(event.target.value)}
-            onKeyDown={(event) => event.stopPropagation()}
-            rows={3}
-            placeholder={"Jane\n12 Oak Street"}
-            className={inputClass}
-          />
-        </div>
-        <label className="flex items-center gap-2 text-xs text-zinc-300">
-          <input
-            type="checkbox"
-            disabled={disabled}
-            checked={prompt.what.expects.some((expect) => expect.kind === "no_js_errors")}
-            onChange={(event) => {
-              const without = prompt.what.expects.filter((expect) => expect.kind !== "no_js_errors");
-              update({
-                ...prompt,
-                what: {
-                  ...prompt.what,
-                  expects: event.target.checked
-                    ? [...without, { kind: "no_js_errors" }]
-                    : without,
-                },
-              });
-            }}
-          />
-          No JS errors
-        </label>
+        <ExpectEditor
+          expects={prompt.what.expects}
+          disabled={disabled}
+          onChange={(expects) => update({ ...prompt, what: { ...prompt.what, expects } })}
+        />
       </section>
 
       {readOnly || !onSubmit ? null : (
@@ -644,23 +587,23 @@ function ActionCard({
           disabled={disabled}
           value={stepGuardMode(step)}
           onChange={(event) =>
-            onChange(setStepGuard(step, event.target.value as "none" | "if" | "unless", stepGuardText(step)))
+            onChange(setStepGuard(step, event.target.value as "none" | "if" | "unless", step.if ?? step.unless ?? emptyCheck()))
           }
           className={inputClass}
         >
           <option value="none">always</option>
-          <option value="if">if visible</option>
-          <option value="unless">unless visible</option>
+          <option value="if">if</option>
+          <option value="unless">unless</option>
         </select>
-        <textarea
-          disabled={disabled || stepGuardMode(step) === "none"}
-          value={stepGuardText(step)}
-          onChange={(event) => onChange(setStepGuard(step, stepGuardMode(step), event.target.value))}
-          onKeyDown={(event) => event.stopPropagation()}
-          rows={2}
-          placeholder={"Accept cookies"}
-          className={inputClass}
-        />
+        {stepGuardMode(step) === "none" ? (
+          <p className="py-1.5 text-[11px] text-zinc-600">Runs every time.</p>
+        ) : (
+          <CheckEditor
+            value={(step.if ?? step.unless) ?? emptyCheck()}
+            disabled={disabled}
+            onChange={(guard) => onChange(setStepGuard(step, stepGuardMode(step), guard))}
+          />
+        )}
       </div>
     </div>
   );
@@ -685,14 +628,10 @@ function BranchCard({
         <span className="mt-1.5 w-8 shrink-0 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
           If
         </span>
-        <textarea
+        <CheckEditor
+          value={step.check}
           disabled={disabled}
-          value={guardText(step.check)}
-          onChange={(event) => onChange({ ...step, check: guardFromText(event.target.value) })}
-          onKeyDown={(event) => event.stopPropagation()}
-          rows={2}
-          placeholder="user already exists"
-          className={inputClass}
+          onChange={(check) => onChange({ ...step, check })}
         />
         {disabled || !canRemove ? null : (
           <button type="button" className={ghostBtn} onClick={onRemove}>
@@ -736,37 +675,10 @@ function stepGuardMode(step: CasePromptActionStep): "none" | "if" | "unless" {
   return "none";
 }
 
-function stepGuardText(step: CasePromptActionStep): string {
-  return guardText(step.if ?? step.unless);
-}
-
-function guardText(guard?: CasePromptActionStep["if"]): string {
-  if (!guard) {
-    return "";
-  }
-  if (guard.kind === "visible_text") {
-    return guard.texts.join(", ");
-  }
-  return `${guard.target} is ${guard.value}`;
-}
-
-function guardFromText(text: string): NonNullable<CasePromptActionStep["if"]> {
-  const value = text.replace(/[\r\n]+/g, " ");
-  if (/\s+is\s+/.test(value.trim())) {
-    const parts = value.split(/\s+is\s+/);
-    return {
-      kind: "field_or_text",
-      target: parts[0] ?? value,
-      value: parts.slice(1).join(" is "),
-    };
-  }
-  return { kind: "visible_text", texts: [value] };
-}
-
 function setStepGuard(
   step: CasePromptActionStep,
   mode: "none" | "if" | "unless",
-  text: string,
+  guard: NonNullable<CasePromptActionStep["if"]>,
 ): CasePromptActionStep {
   const next = { ...step };
   delete next.if;
@@ -774,7 +686,6 @@ function setStepGuard(
   if (mode === "none") {
     return next;
   }
-  const guard = guardFromText(text);
   if (mode === "if") {
     next.if = guard;
   } else {

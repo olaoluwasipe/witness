@@ -19,7 +19,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
-- **Named logins** — a product can store owner/sales/tenant credentials; the case persona picks which session to reuse.
+- **Case expects** — url, HTTP status, and element count asserts (and the same checks on if/unless/If); the form lists expects instead of a text-only box.
 
 - **Login field targets** — optional username, password, and submit selectors on product Login so Sign in vs Login vs `#email` hit the right controls.
 - **Stop a run** — Stop in the header cancels a queued or running case.

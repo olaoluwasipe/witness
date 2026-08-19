@@ -14,6 +14,7 @@ import {
   guardLabel,
   isBranchStep,
   traceSchema,
+  targetKindDef,
   type CaseSpec,
   type CaseSpecActionStep,
   type CaseSpecStep,
@@ -113,6 +114,7 @@ export async function runSpec(runId: string) {
 
   const consoleErrors: ConsoleError[] = [];
   const networkFailures: NetworkFailure[] = [];
+  const capturedResponses: NetworkFailure[] = [];
   const actions: TraceAction[] = [];
 
   let browser: Browser | undefined;
@@ -214,13 +216,17 @@ export async function runSpec(runId: string) {
       });
     });
     page.on("response", (response) => {
+      const entry = {
+        url: response.url(),
+        status: response.status(),
+        method: response.request().method(),
+        timestamp: new Date().toISOString(),
+      };
+      if (capturedResponses.length < 1_000) {
+        capturedResponses.push(entry);
+      }
       if (response.status() >= 400) {
-        networkFailures.push({
-          url: response.url(),
-          status: response.status(),
-          method: response.request().method(),
-          timestamp: new Date().toISOString(),
-        });
+        networkFailures.push(entry);
       }
     });
 
@@ -275,7 +281,7 @@ export async function runSpec(runId: string) {
           const index = actions.length;
           const started = Date.now();
           const check = activeGuard(step.check);
-          const matched = check ? await guardMatches(sessionPage, check, target) : false;
+          const matched = check ? await guardMatches(sessionPage, check, target, capturedResponses) : false;
           const screenshot = await captureScreenshot(sessionPage, workDir, runId, index).catch(
             () => null,
           );
@@ -308,7 +314,7 @@ export async function runSpec(runId: string) {
         const index = actions.length;
         const started = Date.now();
         try {
-          if (!(await shouldRunStep(sessionPage, step, target))) {
+          if (!(await shouldRunStep(sessionPage, step, target, capturedResponses))) {
             const screenshot = await captureScreenshot(sessionPage, workDir, runId, index).catch(
               () => null,
             );
@@ -330,7 +336,7 @@ export async function runSpec(runId: string) {
             );
             continue;
           }
-          let result = await executeStep(sessionPage, step, target);
+          let result = await executeStep(sessionPage, step, target, capturedResponses);
           if (
             step.intent === "navigate" &&
             shouldLogin &&
@@ -346,7 +352,7 @@ export async function runSpec(runId: string) {
               showCursor: target.showCursor,
             }, personaName);
             signedInWithCredentials = true;
-            result = await executeStep(sessionPage, step, target);
+            result = await executeStep(sessionPage, step, target, capturedResponses);
           } else if (signedInWithCredentials && recipe && target.id && step.intent === "navigate") {
             await persistStorageState(sessionContext, recipe, target.id, personaName).catch(() => undefined);
           }
@@ -400,7 +406,7 @@ export async function runSpec(runId: string) {
         const index = actions.length;
         const started = Date.now();
         try {
-          const result = await executeExpect(page, expect, target, consoleErrors);
+          const result = await executeExpect(page, expect, target, consoleErrors, capturedResponses);
           await pause(STEP_DWELL_MS);
           const screenshot = await captureScreenshot(page, workDir, runId, index);
           actions.push(
@@ -575,52 +581,31 @@ async function shouldRunStep(
   page: Page,
   step: CaseSpecActionStep,
   target: TargetConfig,
+  responses: NetworkFailure[],
 ): Promise<boolean> {
   const ifGuard = activeGuard(step.if);
-  if (ifGuard && !(await guardMatches(page, ifGuard, target))) {
+  if (ifGuard && !(await guardMatches(page, ifGuard, target, responses))) {
     return false;
   }
   const unlessGuard = activeGuard(step.unless);
-  if (unlessGuard && (await guardMatches(page, unlessGuard, target))) {
+  if (unlessGuard && (await guardMatches(page, unlessGuard, target, responses))) {
     return false;
   }
   return true;
 }
 
-async function guardMatches(page: Page, guard: StepGuard, _target: TargetConfig): Promise<boolean> {
-  if (guard.kind === "visible_text") {
-    for (const text of guard.texts) {
-      const needle = collapseSpace(text);
-      const locator = page.getByText(needle, { exact: false }).first();
-      const visible = await locator.isVisible().catch(() => false);
-      if (visible) {
-        continue;
-      }
-      const shown = await locator
-        .waitFor({ state: "visible", timeout: GUARD_TIMEOUT_MS })
-        .then(() => true)
-        .catch(() => false);
-      if (!shown) {
-        return false;
-      }
-    }
+async function guardMatches(
+  page: Page,
+  guard: StepGuard,
+  target: TargetConfig,
+  responses: NetworkFailure[],
+): Promise<boolean> {
+  try {
+    await assertCheck(page, guard, target, responses, GUARD_TIMEOUT_MS);
     return true;
-  }
-
-  const locator = page
-    .getByLabel(guard.target, { exact: false })
-    .or(page.getByText(guard.target, { exact: false }))
-    .first();
-  const shown = await locator
-    .waitFor({ state: "visible", timeout: GUARD_TIMEOUT_MS })
-    .then(() => true)
-    .catch(() => false);
-  if (!shown) {
+  } catch {
     return false;
   }
-  const inputValue = await locator.inputValue().catch(() => null);
-  const text = (await locator.innerText().catch(() => "")).trim();
-  return inputValue === guard.value || text.includes(guard.value);
 }
 
 function locateKind(step: CaseSpecActionStep): TargetKind {
@@ -643,6 +628,7 @@ async function executeStep(
   page: Page,
   step: CaseSpecActionStep,
   target: TargetConfig,
+  responses: NetworkFailure[] = [],
 ): Promise<{
   type: TraceActionType;
   selector: string | null;
@@ -773,6 +759,7 @@ async function executeStep(
             : { kind: "visible_text", texts: [required(step.value, "assert needs a target or value")] },
         target,
         [],
+        responses,
       );
     }
     default:
@@ -782,12 +769,10 @@ async function executeStep(
 
 async function executeExpect(
   page: Page,
-  expect:
-    | { kind: "visible_text"; texts: string[] }
-    | { kind: "field_or_text"; target: string; value: string }
-    | { kind: "no_js_errors" },
+  expect: CaseSpec["expects"][number],
   target: TargetConfig,
   consoleErrors: ConsoleError[],
+  responses: NetworkFailure[] = [],
 ): Promise<{
   type: TraceActionType;
   selector: string | null;
@@ -800,35 +785,140 @@ async function executeExpect(
     }
     return { type: "assert", selector: null, candidates: [], value: "no_js_errors" };
   }
-  if (expect.kind === "visible_text") {
-    for (const text of expect.texts) {
-      const locator = page.getByText(text, { exact: false }).first();
-      await locator.waitFor({ state: "visible" });
-      await showInView(locator);
-    }
-    return {
-      type: "assert",
-      selector: expect.texts.map((text) => `text=${text}`).join(", "),
-      candidates: expect.texts,
-      value: expect.texts.join(", "),
-    };
-  }
-
-  const found = await resolveLocator(page, expect.target, target.selectorPreference, "any", "textbox");
-  await showInView(found.locator);
-  const inputValue = await found.locator.inputValue().catch(() => null);
-  const text = (await found.locator.innerText().catch(() => "")).trim();
-  if (inputValue !== expect.value && !text.includes(expect.value)) {
-    throw new Error(
-      `Expected "${expect.target}" to be "${expect.value}", got "${inputValue ?? text}"`,
-    );
-  }
+  await assertCheck(page, expect, target, responses);
   return {
     type: "assert",
-    selector: found.selector,
-    candidates: found.candidates,
-    value: expect.value,
+    selector: checkSelector(expect),
+    candidates: [],
+    value: checkValue(expect),
   };
+}
+
+async function assertCheck(
+  page: Page,
+  check: Exclude<CaseSpec["expects"][number], { kind: "no_js_errors" }>,
+  target: TargetConfig,
+  responses: NetworkFailure[],
+  timeoutMs?: number,
+) {
+  if (check.kind === "visible_text") {
+    for (const text of check.texts) {
+      const needle = collapseSpace(text);
+      const locator = page.getByText(needle, { exact: false }).first();
+      await locator.waitFor({ state: "visible", ...(timeoutMs ? { timeout: timeoutMs } : {}) });
+      await showInView(locator);
+    }
+    return;
+  }
+  if (check.kind === "field_or_text") {
+    const found = await resolveLocator(page, check.target, target.selectorPreference, "any", "textbox");
+    await showInView(found.locator);
+    const inputValue = await found.locator.inputValue().catch(() => null);
+    const text = (await found.locator.innerText().catch(() => "")).trim();
+    if (inputValue !== check.value && !text.includes(check.value)) {
+      throw new Error(`Expected "${check.target}" to be "${check.value}", got "${inputValue ?? text}"`);
+    }
+    return;
+  }
+  if (check.kind === "url") {
+    const current = page.url();
+    if (!urlMatches(current, check.value, check.match ?? "contains")) {
+      throw new Error(`Expected url to ${check.match ?? "contain"} "${check.value}", got "${current}"`);
+    }
+    return;
+  }
+  if (check.kind === "http_status") {
+    const method = check.method?.trim().toUpperCase();
+    const hits = responses.filter(
+      (entry) =>
+        urlMatches(entry.url, check.url, "contains") &&
+        (!method || entry.method.toUpperCase() === method),
+    );
+    const last = hits.at(-1);
+    if (!last || last.status !== check.status) {
+      throw new Error(
+        `Expected status ${check.status} for ${check.url}, got ${last?.status ?? "no matching response"}`,
+      );
+    }
+    return;
+  }
+  const count = await countElements(page, check.target, check.as, target);
+  if (count !== check.count) {
+    throw new Error(`Expected ${check.count} of "${check.target}", found ${count}`);
+  }
+}
+
+function urlMatches(current: string, expected: string, match: "contains" | "equals") {
+  const needle = expected.trim();
+  if (match === "equals") {
+    try {
+      const url = new URL(current);
+      return url.href === needle || url.pathname === needle || url.href.replace(/\/$/, "") === needle.replace(/\/$/, "");
+    } catch {
+      return current === needle;
+    }
+  }
+  try {
+    const url = new URL(current);
+    return url.href.includes(needle) || url.pathname.includes(needle);
+  } catch {
+    return current.includes(needle);
+  }
+}
+
+async function countElements(
+  page: Page,
+  target: string,
+  kind: TargetKind | undefined,
+  config: TargetConfig,
+) {
+  if (/^[#.\[*]/.test(target) || target.includes(">>")) {
+    return page.locator(target).count();
+  }
+  if (kind && kind !== "any") {
+    const css = targetKindDef(kind).css;
+    if (css) {
+      return page.locator(css).filter({ hasText: target }).count();
+    }
+  }
+  try {
+    const found = await resolveLocator(page, target, config.selectorPreference, "any", kind ?? "any");
+    return found.locator.count();
+  } catch {
+    return page.getByText(target, { exact: false }).count();
+  }
+}
+
+function checkSelector(check: Exclude<CaseSpec["expects"][number], { kind: "no_js_errors" }>) {
+  if (check.kind === "visible_text") {
+    return check.texts.map((text) => `text=${text}`).join(", ");
+  }
+  if (check.kind === "field_or_text") {
+    return check.target;
+  }
+  if (check.kind === "url") {
+    return check.value;
+  }
+  if (check.kind === "http_status") {
+    return check.url;
+  }
+  return check.target;
+}
+
+function checkValue(check: Exclude<CaseSpec["expects"][number], { kind: "no_js_errors" }>) {
+  if (check.kind === "visible_text") {
+    return check.texts.join(", ");
+  }
+  if (check.kind === "field_or_text") {
+    return check.value;
+  }
+  if (check.kind === "url") {
+    return check.value;
+  }
+  if (check.kind === "http_status") {
+    return String(check.status);
+  }
+  return String(check.count);
 }
 
 async function chooseValue(page: Page, locator: Locator, value: string, showCursor: boolean) {

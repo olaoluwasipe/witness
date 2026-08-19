@@ -184,6 +184,15 @@ export function promptToSourceEnglish(prompt: CasePrompt): string {
       if (expect.kind === "field_or_text") {
         return `  - ${expect.target} is ${expect.value}`;
       }
+      if (expect.kind === "url") {
+        return `  - url ${expect.match === "equals" ? "equals " : ""}${expect.value}`;
+      }
+      if (expect.kind === "http_status") {
+        return `  - status ${expect.status}${expect.method ? ` ${expect.method}` : ""} ${expect.url}`;
+      }
+      if (expect.kind === "element_count") {
+        return `  - count ${expect.count} ${expect.target}${expect.as ? ` as ${expect.as}` : ""}`;
+      }
       return "  - No JS errors";
     })
     .join("\n");

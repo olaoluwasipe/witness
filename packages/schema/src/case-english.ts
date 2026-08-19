@@ -7,6 +7,7 @@ import {
 } from "./case-prompt";
 import {
   parseGuardPhrase,
+  parseCheckPhrase,
   splitGuardPrefix,
   splitTargetKind,
   isOpenConditional,
@@ -463,6 +464,10 @@ function parseEnglishExpects(items: string[]): CasePrompt["what"]["expects"] {
     const normalized = cleaned.toLowerCase().replace(/[\s-]+/g, "_");
     if (normalized === "no_js_errors" || normalized === "no_javascript_errors") {
       expects.push({ kind: "no_js_errors" });
+      continue;
+    }
+    if (/^(url|status|count)\s+/i.test(cleaned)) {
+      expects.push(parseCheckPhrase(cleaned));
       continue;
     }
     const field = cleaned.match(/^(?:field|input)?\s*(.+?)\s+is\s+(.+)$/i);

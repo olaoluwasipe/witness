@@ -4,6 +4,7 @@ import {
 } from "./case-prompt";
 import {
   CASE_SEVERITIES,
+  parseCheckPhrase,
   splitGuardPrefix,
   splitTargetKind,
   isOpenConditional,
@@ -381,6 +382,13 @@ function parseExpects(value: string): CasePrompt["what"]["expects"] {
     const normalized = item.toLowerCase().replace(/[\s-]+/g, "_");
     if (normalized === "no_js_errors" || normalized === "no_javascript_errors") {
       expects.push({ kind: "no_js_errors" });
+      continue;
+    }
+    const status = item.match(/^status\s+/i);
+    const url = item.match(/^url\s+/i);
+    const count = item.match(/^count\s+/i);
+    if (status || url || count) {
+      expects.push(parseCheckPhrase(item));
       continue;
     }
     const field = item.match(/^(?:field|input)\s+(.+?)\s*=\s*(.+)$/i);
