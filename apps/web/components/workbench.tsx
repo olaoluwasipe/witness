@@ -1672,6 +1672,80 @@ function formatClock(value?: string) {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+function flowErrorText(step: Step) {
+  return [
+    `Step ${step.index + 1} · ${stepKind(step)} ${stepLabel(step)}`.trim(),
+    step.error,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function consoleErrorText(entry: ConsoleError) {
+  return [
+    [entry.level ?? "error", formatClock(entry.timestamp)].filter(Boolean).join(" · "),
+    entry.text,
+    entry.url,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function networkErrorText(entry: NetworkFailure) {
+  return [
+    `${entry.method} ${entry.status ?? "failed"}${
+      formatClock(entry.timestamp) ? ` · ${formatClock(entry.timestamp)}` : ""
+    }`,
+    entry.url,
+  ].join("\n");
+}
+
+function allErrorsText(
+  orphanNote: string | null,
+  flowSteps: Step[],
+  consoleErrors: ConsoleError[],
+  networkFailures: NetworkFailure[],
+) {
+  const sections: string[] = [];
+  const flow = [...(orphanNote ? [orphanNote] : []), ...flowSteps.map(flowErrorText)];
+  if (flow.length) {
+    sections.push(["Flow", ...flow].join("\n\n"));
+  }
+  if (consoleErrors.length) {
+    sections.push(["Console", ...consoleErrors.map(consoleErrorText)].join("\n\n"));
+  }
+  if (networkFailures.length) {
+    sections.push(["Network", ...networkFailures.map(networkErrorText)].join("\n\n"));
+  }
+  return sections.join("\n\n");
+}
+
+function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy(event: { preventDefault(): void; stopPropagation(): void }) {
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1_200);
+    } catch {
+      /* clipboard may be blocked */
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className="shrink-0 text-[11px] text-zinc-500 hover:text-zinc-200"
+      onClick={copy}
+    >
+      {copied ? "Copied" : label}
+    </button>
+  );
+}
+
 function ErrorDrawer({
   open,
   run,
@@ -1700,6 +1774,9 @@ function ErrorDrawer({
   const consoleErrors = asList<ConsoleError>(run?.consoleErrors);
   const networkFailures = asList<NetworkFailure>(run?.networkFailures);
   const orphanNote = run?.problemNote && flowSteps.length === 0 ? run.problemNote : null;
+  const empty =
+    !run || (flowSteps.length === 0 && !orphanNote && consoleErrors.length === 0 && networkFailures.length === 0);
+  const report = empty ? "" : allErrorsText(orphanNote, flowSteps, consoleErrors, networkFailures);
 
   return (
     <>
@@ -1720,52 +1797,77 @@ function ErrorDrawer({
           <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
             Run errors
           </span>
-          <button type="button" className="text-[11px] text-zinc-400 hover:text-zinc-200" onClick={onClose}>
-            Close
-          </button>
+          <div className="flex items-center gap-3">
+            {report ? <CopyButton text={report} label="Copy all" /> : null}
+            <button type="button" className="text-[11px] text-zinc-400 hover:text-zinc-200" onClick={onClose}>
+              Close
+            </button>
+          </div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto p-3">
-          {!run || (flowSteps.length === 0 && !orphanNote && consoleErrors.length === 0 && networkFailures.length === 0) ? (
+          {empty ? (
             <p className="text-xs text-zinc-500">No errors on this run.</p>
           ) : (
             <div className="flex flex-col gap-5">
               <ErrorSection title="Flow" count={flowSteps.length + (orphanNote ? 1 : 0)}>
-                {orphanNote ? <p className="text-xs leading-5 text-red-300">{orphanNote}</p> : null}
+                {orphanNote ? (
+                  <div className="flex items-start justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2">
+                    <p className="min-w-0 text-xs leading-5 text-red-300">{orphanNote}</p>
+                    <CopyButton text={orphanNote} />
+                  </div>
+                ) : null}
                 {flowSteps.map((step) => (
-                  <button
+                  <div
                     key={step.id}
-                    type="button"
-                    onClick={() => onSelectStep(step.id)}
-                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2 text-left hover:border-zinc-600"
+                    className="flex items-start gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2 hover:border-zinc-600"
                   >
-                    <p className="font-mono text-[11px] text-zinc-400">
-                      Step {step.index + 1} · {stepKind(step)} {stepLabel(step)}
-                    </p>
-                    <p className="mt-1 text-xs leading-5 text-red-300">{step.error}</p>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onSelectStep(step.id)}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <p className="font-mono text-[11px] text-zinc-400">
+                        Step {step.index + 1} · {stepKind(step)} {stepLabel(step)}
+                      </p>
+                      <p className="mt-1 text-xs leading-5 text-red-300">{step.error}</p>
+                    </button>
+                    <CopyButton text={flowErrorText(step)} />
+                  </div>
                 ))}
               </ErrorSection>
               <ErrorSection title="Console" count={consoleErrors.length}>
                 {consoleErrors.map((entry, index) => (
-                  <div key={`${entry.timestamp ?? "c"}-${index}`} className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2">
-                    <p className="text-[11px] text-zinc-500">
-                      {[entry.level ?? "error", formatClock(entry.timestamp)].filter(Boolean).join(" · ")}
-                    </p>
-                    <p className="mt-1 text-xs leading-5 break-words text-red-300">{entry.text}</p>
-                    {entry.url ? (
-                      <p className="mt-1 truncate font-mono text-[10px] text-zinc-600">{entry.url}</p>
-                    ) : null}
+                  <div
+                    key={`${entry.timestamp ?? "c"}-${index}`}
+                    className="flex items-start gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] text-zinc-500">
+                        {[entry.level ?? "error", formatClock(entry.timestamp)].filter(Boolean).join(" · ")}
+                      </p>
+                      <p className="mt-1 text-xs leading-5 break-words text-red-300">{entry.text}</p>
+                      {entry.url ? (
+                        <p className="mt-1 break-all font-mono text-[10px] text-zinc-600">{entry.url}</p>
+                      ) : null}
+                    </div>
+                    <CopyButton text={consoleErrorText(entry)} />
                   </div>
                 ))}
               </ErrorSection>
               <ErrorSection title="Network" count={networkFailures.length}>
                 {networkFailures.map((entry, index) => (
-                  <div key={`${entry.url}-${index}`} className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2">
-                    <p className="text-[11px] text-zinc-500">
-                      {entry.method} {entry.status ?? "failed"}
-                      {formatClock(entry.timestamp) ? ` · ${formatClock(entry.timestamp)}` : ""}
-                    </p>
-                    <p className="mt-1 break-all font-mono text-[11px] text-red-300">{entry.url}</p>
+                  <div
+                    key={`${entry.url}-${index}`}
+                    className="flex items-start gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] text-zinc-500">
+                        {entry.method} {entry.status ?? "failed"}
+                        {formatClock(entry.timestamp) ? ` · ${formatClock(entry.timestamp)}` : ""}
+                      </p>
+                      <p className="mt-1 break-all font-mono text-[11px] text-red-300">{entry.url}</p>
+                    </div>
+                    <CopyButton text={networkErrorText(entry)} />
                   </div>
                 ))}
               </ErrorSection>
