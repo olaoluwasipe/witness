@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { isAnonymousPersona, type CasePrompt, type CasePromptStep, type RedactedLoginCatalog } from "@witnessai/schema";
+import { CASE_SEVERITIES, isAnonymousPersona, type CasePrompt, type CasePromptStep, type RedactedLoginCatalog } from "@witnessai/schema";
 import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
 import { FilesPanel } from "@/components/files-panel";
 import { rememberProduct } from "@/lib/recents";
@@ -106,6 +106,19 @@ function statusTone(status: string) {
   }
   if (status === "skipped" || status === "skip" || status === "no" || status === "cancelled") {
     return "text-zinc-500";
+  }
+  return "text-zinc-500";
+}
+
+function severityTone(severity: string | undefined) {
+  if (severity === "blocker") {
+    return "text-red-400";
+  }
+  if (severity === "high") {
+    return "text-orange-400";
+  }
+  if (severity === "medium") {
+    return "text-amber-300";
   }
   return "text-zinc-500";
 }
@@ -226,6 +239,21 @@ function uniqueFolderNames(cases: ProductCase[]) {
   return [...names.values()].sort((a, b) => a.localeCompare(b));
 }
 
+function uniqueCategoryLabels(cases: ProductCase[]) {
+  const names = new Map<string, string>();
+  for (const item of cases) {
+    const raw = item.prompt.when.category?.trim();
+    if (!raw) {
+      continue;
+    }
+    const key = raw.toLowerCase();
+    if (!names.has(key)) {
+      names.set(key, raw);
+    }
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
+}
+
 function uniquePersonaLabels(cases: ProductCase[], catalog: string[]) {
   const names = new Map<string, string>();
   function add(raw: string) {
@@ -287,10 +315,25 @@ function batchTally(batch: Batch) {
 }
 
 function caseRowMeta(testCase: ProductCase) {
-  const triage = [testCase.prompt.when.severity, testCase.prompt.when.category]
-    .filter(Boolean)
-    .join(" · ");
-  return triage ? `${testCase.status} · ${triage}` : testCase.status;
+  const severity = testCase.prompt.when.severity;
+  const category = testCase.prompt.when.category?.trim();
+  return (
+    <span className="flex max-w-[11rem] items-center gap-1">
+      <span className={statusTone(testCase.status)}>{testCase.status}</span>
+      {severity ? (
+        <>
+          <span className="text-zinc-700">·</span>
+          <span className={severityTone(severity)}>{severity}</span>
+        </>
+      ) : null}
+      {category ? (
+        <>
+          <span className="text-zinc-700">·</span>
+          <span className="truncate text-zinc-500">{category}</span>
+        </>
+      ) : null}
+    </span>
+  );
 }
 
 function copyPrompt(prompt: CasePrompt): CasePrompt {
@@ -384,6 +427,8 @@ export function Workbench({ productId }: { productId: string }) {
   const [sourceEnglish, setSourceEnglish] = useState("");
   const [caseQuery, setCaseQuery] = useState("");
   const [personaFilter, setPersonaFilter] = useState("");
+  const [severityFilter, setSeverityFilter] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("");
   const [expandedCaseIds, setExpandedCaseIds] = useState<Set<string>>(() => new Set());
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const [testFiles, setTestFiles] = useState<string[]>([]);
@@ -443,8 +488,16 @@ export function Workbench({ productId }: { productId: string }) {
     }
     const query = caseQuery.trim().toLowerCase();
     const persona = personaFilter.trim().toLowerCase();
+    const severity = severityFilter.trim().toLowerCase();
+    const category = categoryFilter.trim().toLowerCase();
     return product.cases.filter((item) => {
       if (persona && casePersonaLabel(item).toLowerCase() !== persona) {
+        return false;
+      }
+      if (severity && (item.prompt.when.severity ?? "") !== severity) {
+        return false;
+      }
+      if (category && (item.prompt.when.category ?? "").trim().toLowerCase() !== category) {
         return false;
       }
       if (!query) {
@@ -453,10 +506,12 @@ export function Workbench({ productId }: { productId: string }) {
       return (
         item.title.toLowerCase().includes(query) ||
         item.sourceEnglish.toLowerCase().includes(query) ||
-        caseFolderName(item).toLowerCase().includes(query)
+        caseFolderName(item).toLowerCase().includes(query) ||
+        (item.prompt.when.severity ?? "").includes(query) ||
+        (item.prompt.when.category ?? "").toLowerCase().includes(query)
       );
     });
-  }, [product, caseQuery, personaFilter]);
+  }, [product, caseQuery, personaFilter, severityFilter, categoryFilter]);
 
   const folderGroups = useMemo(() => {
     const named = new Map<string, ProductCase[]>();
@@ -490,6 +545,7 @@ export function Workbench({ productId }: { productId: string }) {
     () => uniquePersonaLabels(product?.cases ?? [], product?.loginRecipe?.personas.map((entry) => entry.name) ?? []),
     [product],
   );
+  const categoryOptions = useMemo(() => uniqueCategoryLabels(product?.cases ?? []), [product]);
 
   const productFolders = useMemo(() => uniqueFolderNames(product?.cases ?? []), [product]);
   const untestedCases = useMemo(
@@ -1026,6 +1082,38 @@ export function Workbench({ productId }: { productId: string }) {
                   </option>
                 ))}
               </select>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={severityFilter}
+                  onChange={(event) => setSeverityFilter(event.target.value)}
+                  aria-label="Filter by severity"
+                  className={`w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs outline-none focus:border-zinc-500 ${
+                    severityFilter ? severityTone(severityFilter) : "text-zinc-100"
+                  }`}
+                >
+                  <option value="" className="text-zinc-100">
+                    All severities
+                  </option>
+                  {CASE_SEVERITIES.map((severity) => (
+                    <option key={severity} value={severity} className={severityTone(severity)}>
+                      {severity}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={categoryFilter}
+                  onChange={(event) => setCategoryFilter(event.target.value)}
+                  aria-label="Filter by category"
+                  className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+                >
+                  <option value="">All categories</option>
+                  {categoryOptions.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="flex flex-wrap gap-x-3 gap-y-1">
                 <button
                   type="button"
@@ -1063,7 +1151,9 @@ export function Workbench({ productId }: { productId: string }) {
               </p>
             ) : visibleCases.length === 0 ? (
               <p className="px-3 py-2 text-xs text-zinc-500">
-                {personaFilter ? "No cases match that persona." : "No cases match that search."}
+                {personaFilter || severityFilter || categoryFilter
+                  ? "No cases match those filters."
+                  : "No cases match that search."}
               </p>
             ) : folderGroups.hasFolders ? (
               <>
@@ -1491,7 +1581,6 @@ function ExplorerCase({
             compact
             label={testCase.title}
             meta={caseRowMeta(testCase)}
-            metaClass={statusTone(testCase.status)}
             onClick={onSelectCase}
           />
         </div>
@@ -1551,7 +1640,7 @@ function TreeButton({
   active: boolean;
   depth: number;
   label: string;
-  meta?: string;
+  meta?: ReactNode;
   metaClass?: string;
   compact?: boolean;
   onClick: () => void;

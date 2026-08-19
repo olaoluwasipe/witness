@@ -213,11 +213,15 @@ export function CaseForm({
                   },
                 })
               }
-              className={inputClass}
+              className={`w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs outline-none focus:border-zinc-500 disabled:opacity-70 ${
+                prompt.when.severity ? severityTone(prompt.when.severity) : "text-zinc-100"
+              }`}
             >
-              <option value="">none</option>
+              <option value="" className="text-zinc-100">
+                none
+              </option>
               {CASE_SEVERITIES.map((severity) => (
-                <option key={severity} value={severity}>
+                <option key={severity} value={severity} className={severityTone(severity)}>
                   {severity}
                 </option>
               ))}
@@ -786,5 +790,18 @@ function Field({
 
 const inputClass =
   "w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500 disabled:opacity-70";
+
+function severityTone(severity: string | undefined) {
+  if (severity === "blocker") {
+    return "text-red-400";
+  }
+  if (severity === "high") {
+    return "text-orange-400";
+  }
+  if (severity === "medium") {
+    return "text-amber-300";
+  }
+  return "text-zinc-500";
+}
 
 const ghostBtn = "text-[11px] text-zinc-400 hover:text-zinc-200";
