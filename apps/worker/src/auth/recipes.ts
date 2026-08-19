@@ -1,6 +1,7 @@
 import { prisma } from "@witnessai/db";
 import {
-  parseLoginRecipe,
+  parseLoginCatalog,
+  personaSlug,
   type LoginRecipe,
 } from "@witnessai/schema";
 import type { BrowserContext, BrowserContextOptions, Page } from "playwright";
@@ -58,6 +59,7 @@ export async function applyLoginRecipe(
   context: BrowserContext,
   recipe: LoginRecipe,
   target: { id: string; baseUrl: string; selectorPreference: string[]; showCursor?: boolean },
+  personaName: string,
 ): Promise<void> {
   if (recipe.kind === "cookie" || recipe.kind === "magicUrl") {
     throw new Error(`Login recipe kind "${recipe.kind}" is not implemented`);
@@ -67,26 +69,42 @@ export async function applyLoginRecipe(
   }
 
   await loginWithCredentials(page, recipe, target);
-  await persistStorageState(context, recipe, target.id);
+  await persistStorageState(context, recipe, target.id, personaName);
 }
 
 export async function persistStorageState(
   context: BrowserContext,
   recipe: LoginRecipe,
   targetId: string,
+  personaName: string,
 ): Promise<string> {
-  const key = `targets/${targetId}/storage-state.json`;
+  const key = `targets/${targetId}/storage-state/${personaSlug(personaName)}.json`;
   const state = await context.storageState();
   await uploadJson(key, state);
 
-  const next: LoginRecipe =
+  const nextRecipe: LoginRecipe =
     recipe.kind === "credentials"
       ? { ...recipe, storageStateKey: key }
       : { kind: "storageState", storageStateKey: key };
 
+  const current = await prisma.target.findUnique({ where: { id: targetId } });
+  const catalog = parseLoginCatalog(current?.loginRecipe);
+  const wanted = personaName.trim().toLowerCase();
+  let found = false;
+  const personas = catalog.personas.map((entry) => {
+    if (entry.name.toLowerCase() !== wanted) {
+      return entry;
+    }
+    found = true;
+    return { name: entry.name, recipe: nextRecipe };
+  });
+  if (!found) {
+    personas.push({ name: personaName, recipe: nextRecipe });
+  }
+
   await prisma.target.update({
     where: { id: targetId },
-    data: { loginRecipe: next },
+    data: { loginRecipe: { personas } },
   });
 
   return key;
@@ -123,7 +141,7 @@ export async function sessionLooksStale(
 }
 
 export function recipeFromUnknown(value: unknown): LoginRecipe | null {
-  return parseLoginRecipe(value);
+  return parseLoginCatalog(value).personas[0]?.recipe ?? null;
 }
 
 function storageStateKeyOf(recipe: LoginRecipe | null): string | undefined {

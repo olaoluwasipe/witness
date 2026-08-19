@@ -5,8 +5,10 @@ import { chromium, type Browser, type BrowserContext, type Locator, type Page } 
 import { prisma } from "@witnessai/db";
 import {
   caseSpecSchema,
+  parseLoginCatalog,
+  resolveLoginPersona,
   shouldUseSavedLogin,
-  parseLoginRecipe,
+  isAnonymousPersona,
   activeGuard,
   collapseSpace,
   guardLabel,
@@ -135,7 +137,17 @@ export async function runSpec(runId: string) {
   };
 
   try {
-    const recipe = parseLoginRecipe(target.loginRecipe);
+    const catalog = parseLoginCatalog(target.loginRecipe);
+    if (
+      shouldUseSavedLogin(spec.setup) &&
+      !isAnonymousPersona(spec.setup?.persona) &&
+      !resolveLoginPersona(catalog, spec.setup)
+    ) {
+      throw new Error(`No login named "${spec.setup?.persona?.trim()}" on this product`);
+    }
+    const resolved = resolveLoginPersona(catalog, spec.setup);
+    const recipe = resolved?.recipe ?? null;
+    const personaName = resolved?.name ?? "default";
     const shouldLogin = Boolean(recipe && target.id && shouldUseSavedLogin(spec.setup));
     const storedState = shouldLogin ? await loadStorageState(recipe) : undefined;
     let signedInWithCredentials = false;
@@ -173,7 +185,7 @@ export async function runSpec(runId: string) {
         baseUrl: target.baseUrl,
         selectorPreference: target.selectorPreference,
         showCursor: target.showCursor,
-      });
+      }, personaName);
       signedInWithCredentials = true;
     }
 
@@ -332,11 +344,11 @@ export async function runSpec(runId: string) {
               baseUrl: target.baseUrl,
               selectorPreference: target.selectorPreference,
               showCursor: target.showCursor,
-            });
+            }, personaName);
             signedInWithCredentials = true;
             result = await executeStep(sessionPage, step, target);
           } else if (signedInWithCredentials && recipe && target.id && step.intent === "navigate") {
-            await persistStorageState(sessionContext, recipe, target.id).catch(() => undefined);
+            await persistStorageState(sessionContext, recipe, target.id, personaName).catch(() => undefined);
           }
           await pause(STEP_DWELL_MS);
           const screenshot = await captureScreenshot(sessionPage, workDir, runId, index);

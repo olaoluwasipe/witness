@@ -188,3 +188,119 @@ export function mergeLoginRecipe(existing: unknown, incoming: unknown): LoginRec
       : {}),
   };
 }
+
+export const loginCatalogSchema = z.object({
+  personas: z.array(
+    z.object({
+      name: z.string().min(1),
+      recipe: loginRecipeSchema,
+    }),
+  ),
+});
+
+export type LoginCatalog = z.infer<typeof loginCatalogSchema>;
+
+export type RedactedLoginCatalog = {
+  personas: Array<{ name: string; recipe: RedactedLoginRecipe }>;
+};
+
+export function personaSlug(name: string) {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "default";
+}
+
+export function parseLoginCatalog(value: unknown): LoginCatalog {
+  if (isEmptyLoginRecipe(value)) {
+    return { personas: [] };
+  }
+  if (value && typeof value === "object" && Array.isArray((value as { personas?: unknown }).personas)) {
+    return loginCatalogSchema.parse(value);
+  }
+  const single = loginRecipeSchema.safeParse(value);
+  if (single.success) {
+    return { personas: [{ name: "default", recipe: single.data }] };
+  }
+  return { personas: [] };
+}
+
+export function redactLoginCatalog(value: unknown): RedactedLoginCatalog | null {
+  const catalog = parseLoginCatalog(value);
+  if (catalog.personas.length === 0) {
+    return null;
+  }
+  return {
+    personas: catalog.personas.map((entry) => ({
+      name: entry.name,
+      recipe: redactLoginRecipe(entry.recipe) as RedactedLoginRecipe,
+    })),
+  };
+}
+
+export function catalogStorageKeys(value: unknown): string[] {
+  return parseLoginCatalog(value)
+    .personas
+    .map((entry) =>
+      entry.recipe.kind === "credentials" || entry.recipe.kind === "storageState"
+        ? entry.recipe.storageStateKey
+        : undefined,
+    )
+    .filter((key): key is string => Boolean(key));
+}
+
+export function mergeLoginCatalog(
+  existing: unknown,
+  incoming: unknown,
+): LoginCatalog | Record<string, never> {
+  if (isEmptyLoginRecipe(incoming)) {
+    return {};
+  }
+  const previous = parseLoginCatalog(existing);
+  if (incoming && typeof incoming === "object" && Array.isArray((incoming as { personas?: unknown }).personas)) {
+    const rows = (incoming as { personas: Array<{ name?: unknown; recipe?: unknown }> }).personas;
+    const personas = rows
+      .map((row) => {
+        const name = typeof row.name === "string" ? row.name.trim() : "";
+        if (!name) {
+          return null;
+        }
+        const prior = previous.personas.find((entry) => entry.name.toLowerCase() === name.toLowerCase());
+        const recipe = mergeLoginRecipe(prior?.recipe ?? {}, row.recipe ?? {});
+        if (isEmptyLoginRecipe(recipe)) {
+          return null;
+        }
+        return { name, recipe: recipe as LoginRecipe };
+      })
+      .filter((entry): entry is { name: string; recipe: LoginRecipe } => Boolean(entry));
+    return personas.length > 0 ? { personas } : {};
+  }
+  const prior = previous.personas[0];
+  const recipe = mergeLoginRecipe(prior?.recipe ?? {}, incoming);
+  if (isEmptyLoginRecipe(recipe)) {
+    return {};
+  }
+  return { personas: [{ name: prior?.name ?? "default", recipe: recipe as LoginRecipe }] };
+}
+
+export function resolveLoginPersona(
+  catalog: LoginCatalog,
+  setup?: { persona?: string | null; useSavedLogin?: boolean } | null,
+): { name: string; recipe: LoginRecipe } | null {
+  if (!shouldUseSavedLogin(setup)) {
+    return null;
+  }
+  if (isAnonymousPersona(setup?.persona)) {
+    if (setup?.useSavedLogin !== true) {
+      return null;
+    }
+    const fallback =
+      catalog.personas.find((entry) => entry.name.toLowerCase() === "default") ??
+      (catalog.personas.length === 1 ? catalog.personas[0] : undefined);
+    return fallback ?? null;
+  }
+  const wanted = setup?.persona?.trim().toLowerCase() ?? "";
+  return catalog.personas.find((entry) => entry.name.toLowerCase() === wanted) ?? null;
+}

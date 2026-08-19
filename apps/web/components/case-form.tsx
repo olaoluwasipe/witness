@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, CASE_CATEGORIES, CASE_SEVERITIES, shouldUseSavedLogin } from "@witnessai/schema";
+import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, CASE_CATEGORIES, CASE_SEVERITIES, isAnonymousPersona, shouldUseSavedLogin } from "@witnessai/schema";
 import { KindCombobox } from "./kind-combobox";
 
 const INTENTS = ["navigate", "click", "choose", "set", "submit", "wait", "assert"] as const;
@@ -101,6 +101,7 @@ export function CaseForm({
   submitLabel,
   busy,
   readOnly,
+  personas = [],
 }: {
   prompt: CasePrompt;
   onChange?: (prompt: CasePrompt) => void;
@@ -108,9 +109,11 @@ export function CaseForm({
   submitLabel?: string;
   busy?: boolean;
   readOnly?: boolean;
+  personas?: string[];
 }) {
   const disabled = Boolean(readOnly);
   const categoryListId = useId();
+  const personaListId = useId();
   const visibleText = prompt.what.expects
     .filter((expect) => expect.kind === "visible_text")
     .flatMap((expect) => expect.texts)
@@ -185,6 +188,7 @@ export function CaseForm({
           <Field label="Persona">
             <input
               disabled={disabled}
+              list={personaListId}
               value={prompt.when.persona ?? ""}
               onChange={(event) =>
                 update({
@@ -192,9 +196,20 @@ export function CaseForm({
                   when: { ...prompt.when, persona: event.target.value },
                 })
               }
-              placeholder="logged-in admin"
+              placeholder="owner"
               className={inputClass}
             />
+            <datalist id={personaListId}>
+              <option value="anonymous visitor" />
+              {personas.map((name) => (
+                <option key={name} value={name} />
+              ))}
+            </datalist>
+            {personaHint(prompt.when.persona, personas, shouldUseSavedLogin(prompt.when)) ? (
+              <span className="text-[11px] text-amber-300">
+                {personaHint(prompt.when.persona, personas, shouldUseSavedLogin(prompt.when))}
+              </span>
+            ) : null}
           </Field>
           <Field label="Timing">
             <input
@@ -766,6 +781,20 @@ function setStepGuard(
     next.unless = guard;
   }
   return next;
+}
+
+function personaHint(persona: string | undefined, names: string[], wantsLogin: boolean) {
+  if (!wantsLogin) {
+    return null;
+  }
+  if (isAnonymousPersona(persona)) {
+    return names.length === 0 ? "Add a named login on this product, or turn off Use saved login." : null;
+  }
+  const wanted = persona?.trim().toLowerCase() ?? "";
+  if (names.some((name) => name.toLowerCase() === wanted)) {
+    return null;
+  }
+  return `No login named "${persona?.trim()}" on this product`;
 }
 
 function Field({

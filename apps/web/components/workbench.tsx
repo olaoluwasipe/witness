@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { CasePrompt, CasePromptStep, RedactedLoginRecipe } from "@witnessai/schema";
+import type { CasePrompt, CasePromptStep, RedactedLoginCatalog } from "@witnessai/schema";
 import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
 import { rememberProduct } from "@/lib/recents";
 
@@ -21,7 +21,7 @@ type Product = {
   id: string;
   name: string;
   baseUrl: string;
-  loginRecipe: RedactedLoginRecipe | null;
+  loginRecipe: RedactedLoginCatalog | null;
   showCursor: boolean;
   cases: ProductCase[];
 };
@@ -1010,6 +1010,7 @@ function CasePane({
           onSubmit={onSaveCase}
           busy={busy}
           submitLabel={testCase ? "Save changes" : "Save case"}
+          personas={product?.loginRecipe?.personas.map((entry) => entry.name) ?? []}
         />
       </div>
     );
@@ -1297,17 +1298,48 @@ function CursorToggle({
   );
 }
 
-function loginStatus(recipe: RedactedLoginRecipe | null) {
-  if (!recipe) {
+function loginStatus(catalog: RedactedLoginCatalog | null) {
+  const personas = catalog?.personas ?? [];
+  if (personas.length === 0) {
     return { label: "Not configured", tone: "text-zinc-500" };
   }
-  if (recipe.storageStateReady) {
-    return { label: "Session saved", tone: "text-emerald-400" };
+  const sessions = personas.filter((entry) => entry.recipe.storageStateReady).length;
+  if (sessions > 0) {
+    return {
+      label: sessions === 1 ? "Session saved" : `${sessions} sessions`,
+      tone: "text-emerald-400",
+    };
   }
-  if (recipe.hasPassword || recipe.kind === "credentials") {
-    return { label: "Credentials saved", tone: "text-amber-300" };
+  if (personas.some((entry) => entry.recipe.hasPassword || entry.recipe.kind === "credentials")) {
+    return { label: `${personas.length} login${personas.length === 1 ? "" : "s"}`, tone: "text-amber-300" };
   }
   return { label: "Not configured", tone: "text-zinc-500" };
+}
+
+type LoginDraft = {
+  name: string;
+  loginUrl: string;
+  username: string;
+  password: string;
+  successSelector: string;
+  usernameSelector: string;
+  passwordSelector: string;
+  submitSelector: string;
+  hasPassword: boolean;
+};
+
+function draftsFromCatalog(catalog: RedactedLoginCatalog | null): LoginDraft[] {
+  return (catalog?.personas ?? []).map((entry) => ({
+    name: entry.name,
+    loginUrl: entry.recipe.loginUrl ?? "/login",
+    username: entry.recipe.username ?? "",
+    password: "",
+    successSelector: entry.recipe.successSelector ?? "",
+    usernameSelector: entry.recipe.usernameSelector ?? "",
+    passwordSelector: entry.recipe.passwordSelector ?? "",
+    submitSelector: entry.recipe.submitSelector ?? "",
+    hasPassword: entry.recipe.hasPassword,
+  }));
 }
 
 function LoginPanel({
@@ -1323,33 +1355,21 @@ function LoginPanel({
 }) {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const recipe = product.loginRecipe;
-  const [loginUrl, setLoginUrl] = useState(recipe?.loginUrl ?? "/login");
-  const [username, setUsername] = useState(recipe?.username ?? "");
-  const [password, setPassword] = useState("");
-  const [successSelector, setSuccessSelector] = useState(recipe?.successSelector ?? "");
-  const [usernameSelector, setUsernameSelector] = useState(recipe?.usernameSelector ?? "");
-  const [passwordSelector, setPasswordSelector] = useState(recipe?.passwordSelector ?? "");
-  const [submitSelector, setSubmitSelector] = useState(recipe?.submitSelector ?? "");
-  const status = loginStatus(recipe);
+  const catalog = product.loginRecipe;
+  const [drafts, setDrafts] = useState<LoginDraft[]>(() => draftsFromCatalog(catalog));
+  const [selected, setSelected] = useState(0);
+  const status = loginStatus(catalog);
+  const current = drafts[selected];
 
   useEffect(() => {
-    setLoginUrl(recipe?.loginUrl ?? "/login");
-    setUsername(recipe?.username ?? "");
-    setPassword("");
-    setSuccessSelector(recipe?.successSelector ?? "");
-    setUsernameSelector(recipe?.usernameSelector ?? "");
-    setPasswordSelector(recipe?.passwordSelector ?? "");
-    setSubmitSelector(recipe?.submitSelector ?? "");
-  }, [
-    product.id,
-    recipe?.loginUrl,
-    recipe?.username,
-    recipe?.successSelector,
-    recipe?.usernameSelector,
-    recipe?.passwordSelector,
-    recipe?.submitSelector,
-  ]);
+    const next = draftsFromCatalog(product.loginRecipe);
+    setDrafts(next);
+    setSelected((index) => Math.min(index, Math.max(next.length - 1, 0)));
+  }, [product.id, product.loginRecipe]);
+
+  function updateCurrent(patch: Partial<LoginDraft>) {
+    setDrafts((rows) => rows.map((row, index) => (index === selected ? { ...row, ...patch } : row)));
+  }
 
   async function saveLogin() {
     setSaving(true);
@@ -1360,14 +1380,21 @@ function LoginPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           loginRecipe: {
-            kind: "credentials",
-            loginUrl,
-            username,
-            ...(password ? { password } : {}),
-            ...(usernameSelector.trim() ? { usernameSelector: usernameSelector.trim() } : {}),
-            ...(passwordSelector.trim() ? { passwordSelector: passwordSelector.trim() } : {}),
-            ...(submitSelector.trim() ? { submitSelector: submitSelector.trim() } : {}),
-            ...(successSelector.trim() ? { successSelector: successSelector.trim() } : {}),
+            personas: drafts
+              .filter((draft) => draft.name.trim())
+              .map((draft) => ({
+                name: draft.name.trim(),
+                recipe: {
+                  kind: "credentials",
+                  loginUrl: draft.loginUrl,
+                  username: draft.username,
+                  ...(draft.password ? { password: draft.password } : {}),
+                  ...(draft.usernameSelector.trim() ? { usernameSelector: draft.usernameSelector.trim() } : {}),
+                  ...(draft.passwordSelector.trim() ? { passwordSelector: draft.passwordSelector.trim() } : {}),
+                  ...(draft.submitSelector.trim() ? { submitSelector: draft.submitSelector.trim() } : {}),
+                  ...(draft.successSelector.trim() ? { successSelector: draft.successSelector.trim() } : {}),
+                },
+              })),
           },
         }),
       });
@@ -1376,7 +1403,6 @@ function LoginPanel({
         throw new Error(data.error ?? "Could not save login");
       }
       onSaved(data);
-      setPassword("");
       setOpen(false);
     } catch (err: unknown) {
       onError(err instanceof Error ? err.message : "Could not save login");
@@ -1386,7 +1412,7 @@ function LoginPanel({
   }
 
   async function clearLogin() {
-    const confirmed = window.confirm("Clear saved login and session for this product?");
+    const confirmed = window.confirm("Clear all saved logins and sessions for this product?");
     if (!confirmed) {
       return;
     }
@@ -1403,13 +1429,8 @@ function LoginPanel({
         throw new Error(data.error ?? "Could not clear login");
       }
       onSaved(data);
-      setLoginUrl("/login");
-      setUsername("");
-      setPassword("");
-      setSuccessSelector("");
-      setUsernameSelector("");
-      setPasswordSelector("");
-      setSubmitSelector("");
+      setDrafts([]);
+      setSelected(0);
       setOpen(false);
     } catch (err: unknown) {
       onError(err instanceof Error ? err.message : "Could not clear login");
@@ -1418,12 +1439,15 @@ function LoginPanel({
     }
   }
 
+  const fieldClass =
+    "w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500";
+
   return (
     <div className="relative">
       <button
         type="button"
         disabled={busy}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => setOpen((value) => !value)}
         className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
       >
         Login
@@ -1431,91 +1455,149 @@ function LoginPanel({
       </button>
       {open ? (
         <form
-          className="absolute right-0 z-20 mt-2 w-96 rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
+          className="absolute right-0 z-20 mt-2 w-[26rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
           onSubmit={(event) => {
             event.preventDefault();
             void saveLogin();
           }}
         >
           <p className="mb-2 text-[11px] text-zinc-500">
-            Sign in once. Later runs reuse the saved browser session.
+            Named logins. A case persona picks which session to reuse.
           </p>
-          <label className="mb-2 flex flex-col gap-1">
-            <span className="text-[11px] text-zinc-500">Login URL</span>
-            <input
-              required
-              value={loginUrl}
-              onChange={(event) => setLoginUrl(event.target.value)}
-              placeholder="/login"
-              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-            />
-          </label>
-          <label className="mb-2 flex flex-col gap-1">
-            <span className="text-[11px] text-zinc-500">Username</span>
-            <input
-              required
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-              placeholder="owner@example.com"
-              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-            />
-          </label>
-          <label className="mb-2 flex flex-col gap-1">
-            <span className="text-[11px] text-zinc-500">Username field (optional)</span>
-            <input
-              value={usernameSelector}
-              onChange={(event) => setUsernameSelector(event.target.value)}
-              placeholder="Email, #email, [name=email]"
-              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-            />
-          </label>
-          <label className="mb-2 flex flex-col gap-1">
-            <span className="text-[11px] text-zinc-500">Password</span>
-            <input
-              type="password"
-              required={!recipe?.hasPassword}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder={recipe?.hasPassword ? "Leave blank to keep current" : "Password"}
-              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-            />
-          </label>
-          <label className="mb-2 flex flex-col gap-1">
-            <span className="text-[11px] text-zinc-500">Password field (optional)</span>
-            <input
-              value={passwordSelector}
-              onChange={(event) => setPasswordSelector(event.target.value)}
-              placeholder="Password, #password"
-              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-            />
-          </label>
-          <label className="mb-2 flex flex-col gap-1">
-            <span className="text-[11px] text-zinc-500">Sign-in button (optional)</span>
-            <input
-              value={submitSelector}
-              onChange={(event) => setSubmitSelector(event.target.value)}
-              placeholder="Sign in, Login, #submit"
-              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-            />
-          </label>
-          <label className="mb-3 flex flex-col gap-1">
-            <span className="text-[11px] text-zinc-500">Success selector (optional)</span>
-            <input
-              value={successSelector}
-              onChange={(event) => setSuccessSelector(event.target.value)}
-              placeholder="text=Dashboard"
-              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-            />
-          </label>
+          <div className="mb-2 flex flex-wrap gap-1">
+            {drafts.map((draft, index) => (
+              <button
+                key={`${draft.name}-${index}`}
+                type="button"
+                onClick={() => setSelected(index)}
+                className={`rounded-md px-2 py-1 text-[11px] ${
+                  index === selected ? "bg-zinc-100 text-zinc-900" : "bg-zinc-800 text-zinc-300"
+                }`}
+              >
+                {draft.name || "untitled"}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+              onClick={() => {
+                setDrafts((rows) => [
+                  ...rows,
+                  {
+                    name: rows.length === 0 ? "owner" : `persona ${rows.length + 1}`,
+                    loginUrl: "/login",
+                    username: "",
+                    password: "",
+                    successSelector: "",
+                    usernameSelector: "",
+                    passwordSelector: "",
+                    submitSelector: "",
+                    hasPassword: false,
+                  },
+                ]);
+                setSelected(drafts.length);
+              }}
+            >
+              Add
+            </button>
+          </div>
+          {current ? (
+            <div className="max-h-[24rem] overflow-y-auto pr-1">
+              <label className="mb-2 flex flex-col gap-1">
+                <span className="text-[11px] text-zinc-500">Persona name</span>
+                <input
+                  required
+                  value={current.name}
+                  onChange={(event) => updateCurrent({ name: event.target.value })}
+                  className={fieldClass}
+                />
+              </label>
+              <label className="mb-2 flex flex-col gap-1">
+                <span className="text-[11px] text-zinc-500">Login URL</span>
+                <input
+                  required
+                  value={current.loginUrl}
+                  onChange={(event) => updateCurrent({ loginUrl: event.target.value })}
+                  placeholder="/login"
+                  className={fieldClass}
+                />
+              </label>
+              <label className="mb-2 flex flex-col gap-1">
+                <span className="text-[11px] text-zinc-500">Username</span>
+                <input
+                  required
+                  value={current.username}
+                  onChange={(event) => updateCurrent({ username: event.target.value })}
+                  className={fieldClass}
+                />
+              </label>
+              <label className="mb-2 flex flex-col gap-1">
+                <span className="text-[11px] text-zinc-500">Username field (optional)</span>
+                <input
+                  value={current.usernameSelector}
+                  onChange={(event) => updateCurrent({ usernameSelector: event.target.value })}
+                  placeholder="Email, #email"
+                  className={fieldClass}
+                />
+              </label>
+              <label className="mb-2 flex flex-col gap-1">
+                <span className="text-[11px] text-zinc-500">Password</span>
+                <input
+                  type="password"
+                  required={!current.hasPassword}
+                  value={current.password}
+                  onChange={(event) => updateCurrent({ password: event.target.value })}
+                  placeholder={current.hasPassword ? "Leave blank to keep current" : "Password"}
+                  className={fieldClass}
+                />
+              </label>
+              <label className="mb-2 flex flex-col gap-1">
+                <span className="text-[11px] text-zinc-500">Password field (optional)</span>
+                <input
+                  value={current.passwordSelector}
+                  onChange={(event) => updateCurrent({ passwordSelector: event.target.value })}
+                  className={fieldClass}
+                />
+              </label>
+              <label className="mb-2 flex flex-col gap-1">
+                <span className="text-[11px] text-zinc-500">Sign-in button (optional)</span>
+                <input
+                  value={current.submitSelector}
+                  onChange={(event) => updateCurrent({ submitSelector: event.target.value })}
+                  className={fieldClass}
+                />
+              </label>
+              <label className="mb-3 flex flex-col gap-1">
+                <span className="text-[11px] text-zinc-500">Success selector (optional)</span>
+                <input
+                  value={current.successSelector}
+                  onChange={(event) => updateCurrent({ successSelector: event.target.value })}
+                  className={fieldClass}
+                />
+              </label>
+              <button
+                type="button"
+                className="mb-3 text-[11px] text-zinc-400 hover:text-red-300"
+                onClick={() => {
+                  setDrafts((rows) => rows.filter((_, index) => index !== selected));
+                  setSelected((index) => Math.max(index - 1, 0));
+                }}
+              >
+                Remove this persona
+              </button>
+            </div>
+          ) : (
+            <p className="mb-3 text-[11px] text-zinc-500">Add a persona to save credentials.</p>
+          )}
           <div className="flex justify-between gap-2">
-            {recipe ? (
+            {catalog ? (
               <button
                 type="button"
                 disabled={saving}
                 className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-red-300 disabled:opacity-40"
                 onClick={() => void clearLogin()}
               >
-                Clear login
+                Clear all
               </button>
             ) : (
               <span />
@@ -1530,10 +1612,10 @@ function LoginPanel({
               </button>
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || drafts.length === 0}
                 className="rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-900 disabled:opacity-40"
               >
-                {saving ? "Saving…" : "Save login"}
+                {saving ? "Saving…" : "Save logins"}
               </button>
             </div>
           </div>

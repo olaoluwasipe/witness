@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
-import { mergeLoginRecipe, parseLoginRecipe, redactLoginRecipe } from "@witnessai/schema";
+import {
+  catalogStorageKeys,
+  mergeLoginCatalog,
+  redactLoginCatalog,
+} from "@witnessai/schema";
 import { z, ZodError } from "zod";
 import { ensureWorkspace } from "@/lib/bootstrap";
 import { deleteObject } from "@/lib/s3";
@@ -58,7 +62,7 @@ export async function PATCH(
     const data: {
       name?: string;
       baseUrl?: string;
-      loginRecipe?: ReturnType<typeof mergeLoginRecipe>;
+      loginRecipe?: ReturnType<typeof mergeLoginCatalog>;
       showCursor?: boolean;
     } = {};
 
@@ -69,15 +73,14 @@ export async function PATCH(
       data.baseUrl = body.baseUrl;
     }
     if (body.loginRecipe !== undefined) {
-      const previous = parseLoginRecipe(existing.loginRecipe);
-      const next = mergeLoginRecipe(existing.loginRecipe, body.loginRecipe);
+      const previousKeys = catalogStorageKeys(existing.loginRecipe);
+      const next = mergeLoginCatalog(existing.loginRecipe, body.loginRecipe);
       data.loginRecipe = next;
-      const previousKey =
-        previous && (previous.kind === "credentials" || previous.kind === "storageState")
-          ? previous.storageStateKey
-          : undefined;
-      if (previousKey && !("storageStateKey" in next && next.storageStateKey === previousKey)) {
-        await deleteObject(previousKey).catch(() => undefined);
+      const nextKeys = new Set(catalogStorageKeys(next));
+      for (const key of previousKeys) {
+        if (!nextKeys.has(key)) {
+          await deleteObject(key).catch(() => undefined);
+        }
       }
     }
     if (body.showCursor !== undefined) {
@@ -117,6 +120,6 @@ export async function PATCH(
 function serializeTarget<T extends { loginRecipe: unknown }>(target: T) {
   return {
     ...target,
-    loginRecipe: redactLoginRecipe(target.loginRecipe),
+    loginRecipe: redactLoginCatalog(target.loginRecipe),
   };
 }
