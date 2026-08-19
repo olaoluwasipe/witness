@@ -34,7 +34,7 @@ import { createCancelWatch, RunCancelledError } from "./cancel.js";
 import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
 import { clickLocator, fillLocator, installPointer, movePointerTo } from "./pointer.js";
 import { startScreencast } from "./screencast.js";
-import { uploadFile, uploadJson } from "./s3.js";
+import { downloadToFile, isMissingObject, productFileKey, uploadFile, uploadJson } from "./s3.js";
 import { resolveTargetUrl } from "./urls.js";
 
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
@@ -336,7 +336,7 @@ export async function runSpec(runId: string) {
             );
             continue;
           }
-          let result = await executeStep(sessionPage, step, target, capturedResponses);
+          let result = await executeStep(sessionPage, step, target, workDir, capturedResponses);
           if (
             step.intent === "navigate" &&
             shouldLogin &&
@@ -352,7 +352,7 @@ export async function runSpec(runId: string) {
               showCursor: target.showCursor,
             }, personaName);
             signedInWithCredentials = true;
-            result = await executeStep(sessionPage, step, target, capturedResponses);
+            result = await executeStep(sessionPage, step, target, workDir, capturedResponses);
           } else if (signedInWithCredentials && recipe && target.id && step.intent === "navigate") {
             await persistStorageState(sessionContext, recipe, target.id, personaName).catch(() => undefined);
           }
@@ -628,6 +628,7 @@ async function executeStep(
   page: Page,
   step: CaseSpecActionStep,
   target: TargetConfig,
+  workDir: string,
   responses: NetworkFailure[] = [],
 ): Promise<{
   type: TraceActionType;
@@ -671,6 +672,20 @@ async function executeStep(
         locateKind(step),
       );
       await showInView(found.locator);
+      if (step.as === "file") {
+        const dest = await downloadProductFile(
+          target.id,
+          required(step.value, "set needs a file name"),
+          workDir,
+        );
+        await found.locator.setInputFiles(dest);
+        return {
+          type: "fill",
+          selector: found.selector,
+          candidates: found.candidates,
+          value: step.value ?? null,
+        };
+      }
       await fillLocator(page, found.locator, required(step.value, "set needs a value"), target.showCursor);
       return {
         type: "fill",
@@ -1109,6 +1124,23 @@ function required(value: string | undefined, message: string) {
     throw new Error(message);
   }
   return value;
+}
+
+async function downloadProductFile(targetId: string | undefined, name: string, destDir: string) {
+  if (!targetId) {
+    throw new Error("Product is missing an id");
+  }
+  const { key, name: safe } = productFileKey(targetId, name);
+  const dest = join(destDir, safe);
+  try {
+    await downloadToFile(key, dest);
+  } catch (error) {
+    if (isMissingObject(error)) {
+      throw new Error(`No test file "${name}" on this product`);
+    }
+    throw error;
+  }
+  return dest;
 }
 
 function parseTimeout(value: string | undefined) {

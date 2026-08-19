@@ -103,6 +103,7 @@ export function CaseForm({
   busy,
   readOnly,
   personas = [],
+  files = [],
 }: {
   prompt: CasePrompt;
   onChange?: (prompt: CasePrompt) => void;
@@ -111,6 +112,7 @@ export function CaseForm({
   busy?: boolean;
   readOnly?: boolean;
   personas?: string[];
+  files?: string[];
 }) {
   const disabled = Boolean(readOnly);
   const categoryListId = useId();
@@ -343,6 +345,7 @@ export function CaseForm({
           steps={prompt.what.steps}
           disabled={disabled}
           minCount={1}
+          files={files}
           onChange={(steps) => update({ ...prompt, what: { ...prompt.what, steps } })}
         />
         <ExpectEditor
@@ -370,11 +373,13 @@ function StepList({
   onChange,
   disabled,
   minCount,
+  files,
 }: {
   steps: CasePromptStep[];
   onChange: (steps: CasePromptStep[]) => void;
   disabled: boolean;
   minCount: number;
+  files: string[];
 }) {
   const listId = useId();
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -473,6 +478,7 @@ function StepList({
               <BranchCard
                 step={step}
                 disabled={disabled}
+                files={files}
                 canRemove={steps.length > minCount}
                 onChange={(next) => patch(index, next)}
                 onRemove={() => onChange(steps.filter((_, i) => i !== index))}
@@ -481,6 +487,7 @@ function StepList({
               <ActionCard
                 step={step}
                 disabled={disabled}
+                files={files}
                 canRemove={steps.length > minCount}
                 onChange={(next) => patch(index, next)}
                 onRemove={() => onChange(steps.filter((_, i) => i !== index))}
@@ -522,15 +529,19 @@ function ActionCard({
   step,
   disabled,
   canRemove,
+  files,
   onChange,
   onRemove,
 }: {
   step: CasePromptActionStep;
   disabled: boolean;
   canRemove: boolean;
+  files: string[];
   onChange: (step: CasePromptActionStep) => void;
   onRemove: () => void;
 }) {
+  const fileListId = useId();
+  const usesFile = isFileValueStep(step);
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-2">
       <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[7rem_minmax(8.5rem,11rem)_1fr_1fr_1fr]">
@@ -568,13 +579,31 @@ function ActionCard({
           className={inputClass}
         />
         <div className="flex gap-2">
-          <input
-            disabled={disabled}
-            value={step.value ?? ""}
-            onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
-            placeholder="value"
-            className={inputClass}
-          />
+          {usesFile ? (
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <input
+                disabled={disabled}
+                list={fileListId}
+                value={step.value ?? ""}
+                onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
+                placeholder={files.length ? "file name" : "upload in Files"}
+                className={inputClass}
+              />
+              <datalist id={fileListId}>
+                {files.map((name) => (
+                  <option key={name} value={name} />
+                ))}
+              </datalist>
+            </div>
+          ) : (
+            <input
+              disabled={disabled}
+              value={step.value ?? ""}
+              onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
+              placeholder="value"
+              className={inputClass}
+            />
+          )}
           {disabled || !canRemove ? null : (
             <button type="button" className={ghostBtn} onClick={onRemove}>
               ×
@@ -613,12 +642,14 @@ function BranchCard({
   step,
   disabled,
   canRemove,
+  files,
   onChange,
   onRemove,
 }: {
   step: Extract<CasePromptStep, { intent: "branch" }>;
   disabled: boolean;
   canRemove: boolean;
+  files: string[];
   onChange: (step: CasePromptStep) => void;
   onRemove: () => void;
 }) {
@@ -647,6 +678,7 @@ function BranchCard({
           steps={step.then}
           disabled={disabled}
           minCount={0}
+          files={files}
           onChange={(then) => onChange({ ...step, then })}
         />
       </div>
@@ -658,11 +690,16 @@ function BranchCard({
           steps={step.else}
           disabled={disabled}
           minCount={0}
+          files={files}
           onChange={(elseSteps) => onChange({ ...step, else: elseSteps })}
         />
       </div>
     </div>
   );
+}
+
+function isFileValueStep(step: CasePromptActionStep) {
+  return String(step.as ?? "") === "file";
 }
 
 function stepGuardMode(step: CasePromptActionStep): "none" | "if" | "unless" {

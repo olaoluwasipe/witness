@@ -3,7 +3,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 
 function createS3() {
   return new S3Client({
@@ -56,4 +56,37 @@ export async function downloadJson<T = unknown>(key: string): Promise<T> {
     throw new Error(`Empty object ${key}`);
   }
   return JSON.parse(text) as T;
+}
+
+export async function downloadToFile(key: string, dest: string) {
+  const response = await createS3().send(
+    new GetObjectCommand({
+      Bucket: s3Bucket(),
+      Key: key,
+    }),
+  );
+  const bytes = await response.Body?.transformToByteArray();
+  if (!bytes) {
+    throw new Error(`Empty object ${key}`);
+  }
+  await writeFile(dest, Buffer.from(bytes));
+}
+
+export function isMissingObject(error: unknown) {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const err = error as { name?: string; Code?: string; $metadata?: { httpStatusCode?: number } };
+  return (
+    err.name === "NoSuchKey" ||
+    err.name === "NotFound" ||
+    err.Code === "NoSuchKey" ||
+    err.$metadata?.httpStatusCode === 404
+  );
+}
+
+export function productFileKey(targetId: string, name: string) {
+  const base = name.split(/[/\\]/).pop()?.trim() ?? "";
+  const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "file";
+  return { key: `targets/${targetId}/files/${cleaned}`, name: cleaned };
 }

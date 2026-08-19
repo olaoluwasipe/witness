@@ -1,4 +1,4 @@
-import { DeleteObjectCommand, GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 export function createS3() {
@@ -36,4 +36,46 @@ export async function deleteObject(key: string) {
       Key: key,
     }),
   );
+}
+
+export async function listObjectNames(prefix: string) {
+  const keys: string[] = [];
+  let token: string | undefined;
+  do {
+    const response = await createS3().send(
+      new ListObjectsV2Command({
+        Bucket: s3Bucket(),
+        Prefix: prefix,
+        ContinuationToken: token,
+      }),
+    );
+    for (const item of response.Contents ?? []) {
+      if (item.Key) {
+        keys.push(item.Key);
+      }
+    }
+    token = response.IsTruncated ? response.NextContinuationToken : undefined;
+  } while (token);
+  return keys;
+}
+
+export async function putObject(key: string, body: Buffer, contentType: string) {
+  await createS3().send(
+    new PutObjectCommand({
+      Bucket: s3Bucket(),
+      Key: key,
+      Body: body,
+      ContentType: contentType,
+    }),
+  );
+}
+
+export function safeFileName(name: string) {
+  const base = name.split(/[/\\]/).pop()?.trim() ?? "";
+  const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return cleaned || "file";
+}
+
+export function productFilePrefix(targetId: string) {
+  return `targets/${targetId}/files/`;
 }

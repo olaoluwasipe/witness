@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CasePrompt, CasePromptStep, RedactedLoginCatalog } from "@witnessai/schema";
 import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
+import { FilesPanel } from "@/components/files-panel";
 import { rememberProduct } from "@/lib/recents";
 
 type RunSummary = { id: string; status: string; createdAt: string };
@@ -297,6 +298,7 @@ export function Workbench({ productId }: { productId: string }) {
   const [sourceEnglish, setSourceEnglish] = useState("");
   const [caseQuery, setCaseQuery] = useState("");
   const [expandedCaseIds, setExpandedCaseIds] = useState<Set<string>>(() => new Set());
+  const [testFiles, setTestFiles] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadProduct = useCallback(async () => {
@@ -310,6 +312,15 @@ export function Workbench({ productId }: { productId: string }) {
     const data = (await response.json()) as Product;
     setProduct(data);
     return data;
+  }, [productId]);
+
+  const loadTestFiles = useCallback(async () => {
+    const response = await fetch(`/api/targets/${productId}/files`, { cache: "no-store" });
+    if (!response.ok) {
+      return;
+    }
+    const data = (await response.json()) as { files?: { name: string }[] };
+    setTestFiles((data.files ?? []).map((item) => item.name).filter(Boolean));
   }, [productId]);
 
   useEffect(() => {
@@ -327,7 +338,8 @@ export function Workbench({ productId }: { productId: string }) {
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : "Load failed");
       });
-  }, [loadProduct, productId]);
+    void loadTestFiles();
+  }, [loadProduct, loadTestFiles, productId]);
 
   const selectedCase = useMemo(() => {
     if (!product || !selection || !("caseId" in selection)) {
@@ -617,6 +629,13 @@ export function Workbench({ productId }: { productId: string }) {
                 onSaved={(next) => setProduct(next)}
                 onError={setError}
               />
+              <FilesPanel
+                productId={product.id}
+                files={testFiles}
+                busy={busy}
+                onChange={setTestFiles}
+                onError={setError}
+              />
               <CursorToggle
                 product={product}
                 busy={busy}
@@ -885,6 +904,7 @@ export function Workbench({ productId }: { productId: string }) {
                 sourceEnglish={sourceEnglish}
                 setSourceEnglish={setSourceEnglish}
                 busy={busy}
+                files={testFiles}
                 onSaveCase={() => void saveCase()}
               />
             ) : null}
@@ -932,6 +952,7 @@ function CasePane({
   sourceEnglish,
   setSourceEnglish,
   busy,
+  files,
   onSaveCase,
 }: {
   selection: Selection | null;
@@ -942,6 +963,7 @@ function CasePane({
   sourceEnglish: string;
   setSourceEnglish: (value: string) => void;
   busy: boolean;
+  files: string[];
   onSaveCase: () => void;
 }) {
   const [parseError, setParseError] = useState<string | null>(null);
@@ -1011,6 +1033,7 @@ function CasePane({
           busy={busy}
           submitLabel={testCase ? "Save changes" : "Save case"}
           personas={product?.loginRecipe?.personas.map((entry) => entry.name) ?? []}
+          files={files}
         />
       </div>
     );
