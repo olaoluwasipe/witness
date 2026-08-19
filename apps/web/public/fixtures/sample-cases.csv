@@ -1,4 +1,4 @@
-title,route,persona,timing,fixtures,steps,expects
-hello,/fixtures/hello.html,anonymous visitor,,,navigate /fixtures/hello.html | click Say hello,Hello from WitnessAI
-Sign in as owner,/login,owner,business hours,seeded owner account,"navigate /login | set Email = owner@example.com | set Password = secret | submit Sign in",Dashboard
-Create a contact,/contacts,sales rep,,seeded workspace,"navigate /contacts | click New contact | set Name = Ada Lovelace | submit Save",Ada Lovelace
+title,route,persona,timing,fixtures,steps,expects,severity,category
+hello,/fixtures/hello.html,anonymous visitor,,,navigate /fixtures/hello.html | click Say hello,Hello from WitnessAI,,
+Sign in as owner,/login,owner,business hours,seeded owner account,"navigate /login | set Email = owner@example.com | set Password = secret | submit Sign in",Dashboard,high,scope
+Create a contact,/contacts,sales rep,,seeded workspace,"navigate /contacts | click New contact | set Name = Ada Lovelace | submit Save",Ada Lovelace,medium,ui-parity

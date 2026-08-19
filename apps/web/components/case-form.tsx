@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, shouldUseSavedLogin } from "@witnessai/schema";
+import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, CASE_CATEGORIES, CASE_SEVERITIES, shouldUseSavedLogin } from "@witnessai/schema";
 import { KindCombobox } from "./kind-combobox";
 
 const INTENTS = ["navigate", "click", "choose", "set", "submit", "wait", "assert"] as const;
@@ -110,6 +110,7 @@ export function CaseForm({
   readOnly?: boolean;
 }) {
   const disabled = Boolean(readOnly);
+  const categoryListId = useId();
   const visibleText = prompt.what.expects
     .filter((expect) => expect.kind === "visible_text")
     .flatMap((expect) => expect.texts)
@@ -208,6 +209,49 @@ export function CaseForm({
               placeholder="tomorrow 10:00"
               className={inputClass}
             />
+          </Field>
+          <Field label="Severity">
+            <select
+              disabled={disabled}
+              value={prompt.when.severity ?? ""}
+              onChange={(event) =>
+                update({
+                  ...prompt,
+                  when: {
+                    ...prompt.when,
+                    severity: (event.target.value || undefined) as CasePrompt["when"]["severity"],
+                  },
+                })
+              }
+              className={inputClass}
+            >
+              <option value="">none</option>
+              {CASE_SEVERITIES.map((severity) => (
+                <option key={severity} value={severity}>
+                  {severity}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Category">
+            <input
+              disabled={disabled}
+              list={categoryListId}
+              value={prompt.when.category ?? ""}
+              onChange={(event) =>
+                update({
+                  ...prompt,
+                  when: { ...prompt.when, category: event.target.value || undefined },
+                })
+              }
+              placeholder="tenant"
+              className={inputClass}
+            />
+            <datalist id={categoryListId}>
+              {CASE_CATEGORIES.map((category) => (
+                <option key={category} value={category} />
+              ))}
+            </datalist>
           </Field>
         </div>
         <label className="flex items-center gap-2 text-xs text-zinc-400">

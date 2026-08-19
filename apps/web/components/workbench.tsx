@@ -171,11 +171,12 @@ function screenshotFor(run: Run | null, step: Step | null) {
 
 function isCsvFile(file: File, text: string) {
   const name = file.name.toLowerCase();
-  if (name.endsWith(".csv") || file.type.includes("csv")) {
+  if (name.endsWith(".csv") || name.endsWith(".tsv") || file.type.includes("csv")) {
     return true;
   }
   const start = text.trimStart();
-  return !start.startsWith("{") && !start.startsWith("[") && /^title,/i.test(start);
+  const header = start.split(/\r?\n/, 1)[0] ?? "";
+  return !start.startsWith("{") && !start.startsWith("[") && /\btitle\b/i.test(header);
 }
 
 function asList<T>(value: unknown): T[] {
@@ -198,6 +199,13 @@ function runErrorCounts(run: Run | null) {
   const network = asList<NetworkFailure>(run.networkFailures).length;
   return { flow, console: consoleCount, network, total: flow + consoleCount + network };
 }
+function caseRowMeta(testCase: ProductCase) {
+  const triage = [testCase.prompt.when.severity, testCase.prompt.when.category]
+    .filter(Boolean)
+    .join(" · ");
+  return triage ? `${testCase.status} · ${triage}` : testCase.status;
+}
+
 function copyPrompt(prompt: CasePrompt): CasePrompt {
   return ensureStepIds(JSON.parse(JSON.stringify(prompt)) as CasePrompt);
 }
@@ -748,7 +756,7 @@ export function Workbench({ productId }: { productId: string }) {
                         depth={0}
                         compact
                         label={testCase.title}
-                        meta={testCase.status}
+                        meta={caseRowMeta(testCase)}
                         metaClass={statusTone(testCase.status)}
                         onClick={() => {
                           setDraft(copyPrompt(testCase.prompt));

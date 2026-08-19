@@ -15,10 +15,13 @@ export {
   TARGET_KINDS,
   TARGET_KIND_DEFS,
   TARGET_KIND_GROUPS,
+  CASE_SEVERITIES,
+  CASE_CATEGORIES,
   type CaseSpec,
   type CaseSpecActionStep,
   type CaseSpecBranchStep,
   type CaseSpecStep,
+  type CaseSeverity,
   type StepGuard,
   type TargetKind,
   type TargetKindDef,
@@ -41,6 +44,7 @@ export {
   parseCaseCsv,
   parseCaseIngest,
   parseCsv,
+  detectDelimiter,
 } from "./case-csv";
 export {
   parseStructuredEnglish,

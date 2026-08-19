@@ -19,6 +19,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Case CSV triage** — optional severity and category on When (form and CSV/TSV); extra spreadsheet columns are ignored.
+
 - **Login field targets** — optional username, password, and submit selectors on product Login so Sign in vs Login vs `#email` hit the right controls.
 - **Stop a run** — Stop in the header cancels a queued or running case.
 - **Clear login** — the Login popover can wipe saved credentials and the stored session.

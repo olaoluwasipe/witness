@@ -96,6 +96,8 @@ export const caseSpecSchema = z.object({
       persona: z.string().optional(),
       fixtures: z.array(caseFixtureSchema).default([]),
       useSavedLogin: z.boolean().optional(),
+      severity: z.enum(["blocker", "high", "medium"]).optional(),
+      category: z.string().optional(),
     })
     .optional(),
   steps: z.array(caseSpecStepSchema),
@@ -103,6 +105,12 @@ export const caseSpecSchema = z.object({
 });
 
 export type CaseSpec = z.infer<typeof caseSpecSchema>;
+
+export const CASE_SEVERITIES = ["blocker", "high", "medium"] as const;
+
+export type CaseSeverity = (typeof CASE_SEVERITIES)[number];
+
+export const CASE_CATEGORIES = ["escalation", "scope", "tenant", "ui-parity", "audit"] as const;
 
 export function activeGuard(guard?: StepGuard): StepGuard | undefined {
   if (!guard) {

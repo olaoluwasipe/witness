@@ -2,7 +2,14 @@ import {
   casePromptSchema,
   type CasePrompt,
 } from "./case-prompt";
-import { splitGuardPrefix, splitTargetKind, isOpenConditional, type StepGuard } from "./case-spec";
+import {
+  CASE_SEVERITIES,
+  splitGuardPrefix,
+  splitTargetKind,
+  isOpenConditional,
+  type CaseSeverity,
+  type StepGuard,
+} from "./case-spec";
 
 const INTENTS = [
   "navigate",
@@ -37,6 +44,8 @@ const HEADER_ALIASES: Record<string, keyof CsvCaseRow> = {
   expect: "expects",
   expected: "expects",
   assertions: "expects",
+  severity: "severity",
+  category: "category",
 };
 
 type CsvCaseRow = {
@@ -47,16 +56,18 @@ type CsvCaseRow = {
   fixtures: string;
   steps: string;
   expects: string;
+  severity: string;
+  category: string;
 };
 
 export const SAMPLE_CASES_CSV = [
-  "title,route,persona,timing,fixtures,steps,expects",
-  "hello,/fixtures/hello.html,anonymous visitor,,,navigate /fixtures/hello.html | click Say hello,Hello from WitnessAI",
-  'Sign in as owner,/login,owner,business hours,seeded owner account,"navigate /login | set Email = owner@example.com | set Password = secret | submit Sign in",Dashboard',
-  'Create a contact,/contacts,sales rep,,seeded workspace,"navigate /contacts | click New contact | set Name = Ada Lovelace | submit Save",Ada Lovelace',
+  "title,route,persona,timing,fixtures,steps,expects,severity,category",
+  "hello,/fixtures/hello.html,anonymous visitor,,,navigate /fixtures/hello.html | click Say hello,Hello from WitnessAI,,",
+  'Sign in as owner,/login,owner,business hours,seeded owner account,"navigate /login | set Email = owner@example.com | set Password = secret | submit Sign in",Dashboard,high,scope',
+  'Create a contact,/contacts,sales rep,,seeded workspace,"navigate /contacts | click New contact | set Name = Ada Lovelace | submit Save",Ada Lovelace,medium,ui-parity',
 ].join("\n");
 
-export function parseCsv(text: string): string[][] {
+export function parseCsv(text: string, delimiter = detectDelimiter(text)): string[][] {
   const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const rows: string[][] = [];
   let row: string[] = [];
@@ -98,7 +109,7 @@ export function parseCsv(text: string): string[][] {
       i += 1;
       continue;
     }
-    if (char === ",") {
+    if (char === delimiter) {
       row.push(field);
       field = "";
       i += 1;
@@ -121,6 +132,34 @@ export function parseCsv(text: string): string[][] {
   }
 
   return rows;
+}
+
+export function detectDelimiter(text: string): "," | "\t" {
+  const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const header = source.split(/\r?\n/, 1)[0] ?? "";
+  let commas = 0;
+  let tabs = 0;
+  let inQuotes = false;
+  for (let i = 0; i < header.length; i += 1) {
+    const char = header[i];
+    if (char === '"') {
+      if (inQuotes && header[i + 1] === '"') {
+        i += 1;
+        continue;
+      }
+      inQuotes = !inQuotes;
+      continue;
+    }
+    if (inQuotes) {
+      continue;
+    }
+    if (char === ",") {
+      commas += 1;
+    } else if (char === "\t") {
+      tabs += 1;
+    }
+  }
+  return tabs > commas ? "\t" : ",";
 }
 
 export function parseCaseIngest(input: unknown): CasePrompt[] {
@@ -165,9 +204,7 @@ export function parseCaseCsv(text: string): CasePrompt[] {
     }
     const key = HEADER_ALIASES[header];
     if (!key) {
-      throw new Error(
-        `Unknown CSV column "${header}". Use title, route, persona, timing, fixtures, steps, expects.`,
-      );
+      return null;
     }
     return key;
   });
@@ -189,6 +226,8 @@ export function parseCaseCsv(text: string): CasePrompt[] {
       fixtures: "",
       steps: "",
       expects: "",
+      severity: "",
+      category: "",
     };
     columns.forEach((column, columnIndex) => {
       if (!column) {
@@ -251,6 +290,8 @@ function rowToPrompt(row: CsvCaseRow): CasePrompt {
       persona: row.persona || undefined,
       timing: row.timing || undefined,
       fixtures: parseFixtures(row.fixtures),
+      ...(parseSeverity(row.severity) ? { severity: parseSeverity(row.severity) } : {}),
+      ...(row.category.trim() ? { category: row.category.trim() } : {}),
     },
     what: {
       title: row.title,
@@ -363,13 +404,19 @@ function parseExpects(value: string): CasePrompt["what"]["expects"] {
   return expects;
 }
 
+function parseSeverity(value: string): CaseSeverity | undefined {
+  const normalized = value.trim().toLowerCase();
+  return CASE_SEVERITIES.find((item) => item === normalized);
+}
+
 export function isCsvUpload(filename: string, type?: string, body?: string) {
   const lower = filename.toLowerCase();
-  if (lower.endsWith(".csv") || type?.includes("csv")) {
+  if (lower.endsWith(".csv") || lower.endsWith(".tsv") || type?.includes("csv") || type?.includes("tab-separated")) {
     return true;
   }
   if (body && !body.trimStart().startsWith("{") && !body.trimStart().startsWith("[")) {
-    return body.includes(",") && /\btitle\b/i.test(body.split(/\r?\n/, 1)[0] ?? "");
+    const header = body.split(/\r?\n/, 1)[0] ?? "";
+    return /\btitle\b/i.test(header) && (body.includes(",") || body.includes("\t"));
   }
   return false;
 }

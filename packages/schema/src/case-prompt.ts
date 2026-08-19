@@ -53,6 +53,8 @@ export const casePromptSchema = z.object({
     timing: z.string().optional(),
     fixtures: z.array(caseFixtureSchema).default([]),
     useSavedLogin: z.boolean().optional(),
+    severity: z.enum(["blocker", "high", "medium"]).optional(),
+    category: z.string().optional(),
   }),
   what: z.object({
     title: z.string().min(1, "What needs a title"),
@@ -89,6 +91,8 @@ export function compilePromptToSpec(prompt: CasePrompt): CaseSpec {
       ...(prompt.when.useSavedLogin === undefined
         ? {}
         : { useSavedLogin: prompt.when.useSavedLogin }),
+      ...(prompt.when.severity ? { severity: prompt.when.severity } : {}),
+      ...(prompt.when.category ? { category: prompt.when.category } : {}),
     },
     steps: withEntry,
     expects: prompt.what.expects,
@@ -147,6 +151,8 @@ export function specToPrompt(spec: CaseSpec): CasePrompt {
       ...(spec.setup?.useSavedLogin === undefined
         ? {}
         : { useSavedLogin: spec.setup.useSavedLogin }),
+      ...(spec.setup?.severity ? { severity: spec.setup.severity } : {}),
+      ...(spec.setup?.category ? { category: spec.setup.category } : {}),
     },
     what: {
       title: spec.title,
@@ -160,7 +166,13 @@ export function promptToSourceEnglish(prompt: CasePrompt): string {
   const fixtures = prompt.when.fixtures
     .map((fixture) => `${fixture.kind} ${fixture.label}`)
     .join(", ");
-  const when = [prompt.when.persona, prompt.when.timing, fixtures || null]
+  const when = [
+    prompt.when.persona,
+    prompt.when.timing,
+    fixtures || null,
+    prompt.when.severity,
+    prompt.when.category,
+  ]
     .filter(Boolean)
     .join("; ");
   const steps = formatEnglishSteps(prompt.what.steps, "  ");
