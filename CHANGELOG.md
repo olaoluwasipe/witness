@@ -19,7 +19,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
-- **Explorer filters** — persona, severity, and category dropdowns; severity is color-coded on each row and on the case form.
+- **Folder drag-and-drop** — drag a case onto a folder or Ungrouped; drag a folder header to reorder groups.
+- **Explorer filters** — persona, severity, and category sit behind Filters next to search; severity is color-coded on each row and on the case form.
 - **Batch runs** — Run all, Run visible, Run untested, or Run on a folder; progress in the header; Stop clears the rest of the queue.
 - **Case folders** — group cases under folder headers (`RBAC`, `UI responses`) and filter the explorer by persona.
 - **Copy run errors** — Copy all in the Errors drawer, or Copy on a single flow, console, or network row.
