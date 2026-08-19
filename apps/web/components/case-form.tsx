@@ -276,6 +276,7 @@ export function CaseForm({
               </button>
             )}
           </div>
+          <p className="text-[11px] text-zinc-600">Labels you seed yourself. They show on the run as Assumed.</p>
           {prompt.when.fixtures.map((fixture, index) => (
             <div key={`${fixture.kind}-${index}`} className="grid grid-cols-[8rem_1fr_auto] gap-2">
               <input

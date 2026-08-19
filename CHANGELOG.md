@@ -19,6 +19,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Assumed fixtures** — fixture labels on When show on the run as `Assumed: …` so a failure is diagnosable.
 - **Test files** — product Files library; a set step with kind file uploads that file into the page input.
 - **Case expects** — url, HTTP status, and element count asserts (and the same checks on if/unless/If); the form lists expects instead of a text-only box.
 

@@ -399,6 +399,7 @@ export async function runSpec(runId: string) {
       return true;
     };
 
+    await recordAssumedFixtures(actions, spec, sessionPage);
     await runSteps(spec.steps);
 
     if (actions.every((action) => action.ok)) {
@@ -461,6 +462,7 @@ export async function runSpec(runId: string) {
     const finishedAt = new Date();
     const stopped = await cancel.check();
     const failed = actions.find((action) => !action.ok);
+    const assumed = assumedFixtures(spec.setup?.fixtures ?? []);
     const trace = traceSchema.parse({
       version: "1",
       runId,
@@ -471,6 +473,7 @@ export async function runSpec(runId: string) {
       actions,
       console: consoleErrors,
       networkFailures,
+      ...(assumed.note ? { setup: { assumed: assumed.parts, note: assumed.note } } : {}),
     });
     const traceKey = `runs/${runId}/trace.json`;
     await uploadJson(traceKey, trace);
@@ -1124,6 +1127,56 @@ function required(value: string | undefined, message: string) {
     throw new Error(message);
   }
   return value;
+}
+
+function assumedFixtures(fixtures: { kind: string; label: string }[]) {
+  const parts = fixtures
+    .map((fixture) => {
+      const kind = fixture.kind.trim();
+      const label = fixture.label.trim();
+      if (!kind && !label) {
+        return "";
+      }
+      if (!kind || kind.toLowerCase() === "data") {
+        return label;
+      }
+      if (!label) {
+        return kind;
+      }
+      return `${kind} ${label}`;
+    })
+    .filter(Boolean);
+  return {
+    parts,
+    note: parts.length ? `Assumed: ${parts.join("; ")}` : null,
+  };
+}
+
+async function recordAssumedFixtures(
+  actions: TraceAction[],
+  spec: CaseSpec,
+  page: Page,
+) {
+  const assumed = assumedFixtures(spec.setup?.fixtures ?? []);
+  if (!assumed.note) {
+    return;
+  }
+  const started = Date.now();
+  actions.push(
+    makeAction({
+      index: actions.length,
+      type: "setup",
+      caseStepId: "setup",
+      started,
+      url: page.url(),
+      selector: assumed.note,
+      candidates: [],
+      value: null,
+      screenshot: null,
+      ok: true,
+      error: null,
+    }),
+  );
 }
 
 async function downloadProductFile(targetId: string | undefined, name: string, destDir: string) {

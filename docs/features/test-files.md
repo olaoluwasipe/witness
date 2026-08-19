@@ -17,7 +17,7 @@ Anyone whose flow includes attaching a document.
 3. Save and run. The worker downloads the file from the product library and uses Playwright `setInputFiles`.
 4. Delete the file in **Files** and run again. The run fails with a missing-file error.
 
-CSV: `set Invoice as file = invoice.pdf`.
+CSV: `set Invoice as file = invoice.pdf` (upload `invoice.pdf` in **Files** first). Nested Yes/No steps use the same file name combobox in the form.
 
 ## Checks
 

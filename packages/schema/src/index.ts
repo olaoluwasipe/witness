@@ -49,6 +49,7 @@ export {
 } from "./case-csv";
 export {
   parseStructuredEnglish,
+  parseStepLines,
   tryParseStructuredEnglish,
 } from "./case-english";
 export { tourExportSchema, type TourExport, type TourStep } from "./tour";

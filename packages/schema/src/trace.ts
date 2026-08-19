@@ -11,6 +11,7 @@ export const traceActionTypeSchema = z.enum([
   "wait",
   "assert",
   "screenshot",
+  "setup",
 ]);
 
 export const traceViewportSchema = z.object({
@@ -58,6 +59,12 @@ export const traceSchema = z.object({
   actions: z.array(traceActionSchema),
   console: z.array(traceConsoleEntrySchema).default([]),
   networkFailures: z.array(traceNetworkFailureSchema).default([]),
+  setup: z
+    .object({
+      assumed: z.array(z.string()).default([]),
+      note: z.string().optional(),
+    })
+    .optional(),
 });
 
 export type Trace = z.infer<typeof traceSchema>;

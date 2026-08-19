@@ -20,6 +20,8 @@ Anyone running the same case as more than one role (RBAC).
 4. Duplicate or edit the case, set Persona to `sales`, run. A different session is used.
 5. Set Persona to `tenant` with no matching login. The run fails with a clear error.
 
+CSV: set the `persona` column to `owner` or `sales`. In the form, **Use saved login** off skips the catalog so the case can sign in with its own `set`/`submit` steps.
+
 ## Checks
 
 `pnpm --filter @witnessai/schema typecheck`, `pnpm --filter web exec tsc --noEmit`, `pnpm --filter worker exec tsc --noEmit`

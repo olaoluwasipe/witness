@@ -4,7 +4,11 @@
 
 Upload a CSV or TSV of cases. Each row becomes a What/When/Where prompt you can edit in the form. Comma vs tab is detected from the header (more tabs than commas → TSV). Extra columns are ignored. Optional `severity` (`blocker`, `high`, `medium`) and `category` (free text; suggestions: `escalation`, `scope`, `tenant`, `ui-parity`, `audit`) show on the case form and explorer.
 
-Steps use `|` or newlines. Verbs: `navigate`, `click`, `choose`, `set`, `submit`, `wait`, `assert`. Expects are phrases, `field Name = value`, or `no_js_errors`.
+The form and CSV write the same `CasePrompt`. Anything you import can be added, edited, or removed in the case form without going back to the spreadsheet.
+
+Steps use `|` or newlines. Verbs: `navigate`, `click`, `choose`, `set`, `submit`, `wait`, `assert`. If blocks: `If … | Yes: … | No: …`. File upload: `set Invoice as file = invoice.pdf`. Expects: phrases, `field Name = value`, `url /path`, `status 403 /api/admin`, `count 0 Contacts`, `no_js_errors`.
+
+Fixtures are labels you seed yourself. They show on the run as `Assumed: …`.
 
 ## Who uses it
 
@@ -12,11 +16,11 @@ Anyone bulk-importing cases instead of filling the form one by one.
 
 ## How to try it
 
-1. Download the sample from the workbench (**Download sample CSV**) or `GET /api/fixtures/sample-cases`.
-2. **Upload CSV** on a product. TSV with a `title` header works the same.
-3. Open a case: When shows severity/category; edit them in the form and save.
+**Form:** Add case → fill Where / When (persona, severity, category, fixtures) / What (steps, If, expects) → Save.
 
-The form and CSV write the same `CasePrompt`. Prefer comma in committed samples.
+**CSV:** Download the sample from the workbench (**Download sample CSV** or `GET /api/fixtures/sample-cases`). **Upload CSV** on a product. Open a case and edit the same fields in the form.
+
+Prefer comma in committed samples. TSV with a `title` header works the same.
 
 ## Checks
 
@@ -24,5 +28,4 @@ The form and CSV write the same `CasePrompt`. Prefer comma in committed samples.
 
 ## Known gaps
 
-- Fixtures are labels only (you seed the app).
-- Stronger expects (`url`, `http_status`, `element_count`) are edited in the form; see `case-expects.md`.
+- Fixtures are labels only (you seed the app). WitnessAI does not POST seed hooks.

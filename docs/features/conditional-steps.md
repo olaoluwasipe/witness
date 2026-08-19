@@ -39,7 +39,7 @@ No:
 
 Then **Turn into steps**, save, and run. The sidebar shows `if` with **yes** / **no**, and unused-arm steps as `skip` using the action you authored (for example `navigate /crm/contacts`, not the page you were already on).
 
-CSV suffix still works for a single guarded action: `click Accept cookies if Accept cookies`.
+CSV suffix still works for a single guarded action: `click Accept cookies if Accept cookies`. An If block in CSV: `If Accept cookies | Yes: click Accept cookies | No: click Continue`.
 
 ## Checks
 

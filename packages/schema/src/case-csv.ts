@@ -5,22 +5,9 @@ import {
 import {
   CASE_SEVERITIES,
   parseCheckPhrase,
-  splitGuardPrefix,
-  splitTargetKind,
-  isOpenConditional,
   type CaseSeverity,
-  type StepGuard,
 } from "./case-spec";
-
-const INTENTS = [
-  "navigate",
-  "choose",
-  "set",
-  "submit",
-  "click",
-  "assert",
-  "wait",
-] as const;
+import { parseStepLines } from "./case-english";
 
 const HEADER_ALIASES: Record<string, keyof CsvCaseRow> = {
   title: "title",
@@ -65,7 +52,9 @@ export const SAMPLE_CASES_CSV = [
   "title,route,persona,timing,fixtures,steps,expects,severity,category",
   "hello,/fixtures/hello.html,anonymous visitor,,,navigate /fixtures/hello.html | click Say hello,Hello from WitnessAI,,",
   'Sign in as owner,/login,owner,business hours,seeded owner account,"navigate /login | set Email = owner@example.com | set Password = secret | submit Sign in",Dashboard,high,scope',
-  'Create a contact,/contacts,sales rep,,seeded workspace,"navigate /contacts | click New contact | set Name = Ada Lovelace | submit Save",Ada Lovelace,medium,ui-parity',
+  'Sales cannot open admin,/admin,sales,,seeded sales account,"navigate /admin","status 403 /api/admin | Access denied",high,scope',
+  'Dismiss cookie banner,/dashboard,anonymous visitor,,,"navigate /dashboard | If Accept cookies | Yes: click Accept cookies | No: click Continue",url /dashboard,medium,ui-parity',
+  'Attach invoice,/invoices,owner,,seeded owner account,"navigate /invoices | click Upload | set Invoice as file = invoice.pdf | submit Save",Invoice uploaded,medium,audit',
 ].join("\n");
 
 export function parseCsv(text: string, delimiter = detectDelimiter(text)): string[][] {
@@ -259,22 +248,7 @@ function rowToPrompt(row: CsvCaseRow): CasePrompt {
     throw new Error("title is required");
   }
 
-  const steps: CasePrompt["what"]["steps"] = [];
-  let previousIf: StepGuard | undefined;
-  const merged: string[] = [];
-  for (const raw of splitList(row.steps)) {
-    const last = merged.at(-1);
-    if (last && isOpenConditional(last)) {
-      merged[merged.length - 1] = `${last} ${raw}`;
-    } else {
-      merged.push(raw);
-    }
-  }
-  for (const raw of merged) {
-    const parsed = parseStep(raw, previousIf);
-    steps.push(parsed.step);
-    previousIf = parsed.lastIf;
-  }
+  const steps = parseStepLines(splitList(row.steps));
   const navigate = steps.find((step) => step.intent === "navigate");
   const route =
     row.route ||
@@ -310,50 +284,6 @@ function splitList(value: string): string[] {
     .split(/\r?\n|\s*\|\s*/)
     .map((item) => item.replace(/^\d+[.)]\s*/, "").trim())
     .filter(Boolean);
-}
-
-function parseStep(
-  raw: string,
-  previousIf?: StepGuard,
-): { step: CasePrompt["what"]["steps"][number]; lastIf?: StepGuard } {
-  const split = splitGuardPrefix(raw, previousIf);
-  const intent = INTENTS.find((item) =>
-    split.body.toLowerCase().startsWith(item),
-  );
-  if (!intent) {
-    throw new Error(
-      `Unknown step "${raw}". Start with navigate, click, choose, set, submit, wait, or assert.`,
-    );
-  }
-  const rest = split.body.slice(intent.length).trim();
-  const { rest: body, as: kind } = splitTargetKind(rest);
-  const guards = {
-    ...(split.if ? { if: split.if } : {}),
-    ...(split.unless ? { unless: split.unless } : {}),
-    ...(kind ? { as: kind } : {}),
-  };
-  if (intent === "navigate") {
-    return { step: { intent, route: body || undefined, ...guards }, lastIf: split.lastIf };
-  }
-  if (intent === "set" || intent === "choose") {
-    return { step: { intent, ...splitTargetValue(body), ...guards }, lastIf: split.lastIf };
-  }
-  return { step: { intent, target: body || undefined, ...guards }, lastIf: split.lastIf };
-}
-
-function splitTargetValue(rest: string): { target?: string; value?: string } {
-  if (!rest) {
-    return {};
-  }
-  const eq = rest.split(/\s*=\s*/);
-  if (eq.length >= 2) {
-    return { target: eq[0], value: eq.slice(1).join("=") };
-  }
-  const space = rest.indexOf(" ");
-  if (space === -1) {
-    return { target: rest };
-  }
-  return { target: rest.slice(0, space), value: rest.slice(space + 1) };
 }
 
 function parseFixtures(value: string): CasePrompt["when"]["fixtures"] {

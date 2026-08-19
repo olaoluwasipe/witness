@@ -124,6 +124,8 @@ function stepKind(step: Step) {
     case "check":
     case "if":
       return "if";
+    case "setup":
+      return "setup";
     default:
       return step.actionType;
   }
@@ -1144,6 +1146,7 @@ function BrowserPane({
   screenshot: Artifact | undefined;
   step: Step | null;
 }) {
+  const assumed = run?.steps.find((item) => item.actionType === "setup")?.selector ?? undefined;
   if (!run) {
     return (
       <EmptyState
@@ -1153,11 +1156,12 @@ function BrowserPane({
     );
   }
   if (running) {
-    return <LiveBrowser runId={run.id} step={step} />;
+    return <LiveBrowser runId={run.id} step={step} assumed={assumed} />;
   }
   if (screenshot) {
     return (
       <div className="flex h-full flex-col gap-2">
+        {assumed ? <p className="text-[11px] text-zinc-500">{assumed}</p> : null}
         <p className="text-xs text-zinc-500">
           {step
             ? `Step ${step.index + 1} · ${stepKind(step)} · ${stepLabel(step)}`
@@ -1175,7 +1179,15 @@ function BrowserPane({
   return <EmptyState title="No browser frame" body="This run did not capture a page." />;
 }
 
-function LiveBrowser({ runId, step }: { runId: string; step: Step | null }) {
+function LiveBrowser({
+  runId,
+  step,
+  assumed,
+}: {
+  runId: string;
+  step: Step | null;
+  assumed?: string;
+}) {
   const [frame, setFrame] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1229,6 +1241,7 @@ function LiveBrowser({ runId, step }: { runId: string; step: Step | null }) {
 
   return (
     <div className="flex h-full flex-col gap-2">
+      {assumed ? <p className="text-[11px] text-zinc-500">{assumed}</p> : null}
       <p className="flex items-center gap-2 text-xs text-zinc-500">
         <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
           <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />

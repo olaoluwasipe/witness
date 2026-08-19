@@ -204,6 +204,19 @@ function findPromptNavigateRoute(
   return undefined;
 }
 
+export function parseStepLines(lines: string[]): CasePromptStep[] {
+  const merged: string[] = [];
+  for (const raw of lines) {
+    const last = merged.at(-1);
+    if (last && isOpenConditional(last) && !isBranchArm(raw)) {
+      merged[merged.length - 1] = `${last} ${raw}`;
+    } else {
+      merged.push(raw);
+    }
+  }
+  return parseStepTree(merged).steps;
+}
+
 function parseStepTree(lines: string[]): {
   steps: CasePromptStep[];
   expectsFromSteps: string[];
