@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@witnessai/db";
 import { z, ZodError } from "zod";
-import { ensureWorkspace } from "@/lib/bootstrap";
+import { requireTarget } from "@/lib/auth";
+import { accessResponse } from "@/lib/http";
 import { PARSE_PROMPT_VERSION, ParseUnavailableError, parseEnglishToPrompt } from "@/lib/parse-case";
 
 export const runtime = "nodejs";
@@ -17,11 +17,7 @@ export async function POST(
 ) {
   try {
     const { id: targetId } = await context.params;
-    await ensureWorkspace();
-    const target = await prisma.target.findUnique({ where: { id: targetId } });
-    if (!target) {
-      return NextResponse.json({ error: "Product not found" }, { status: 404 });
-    }
+    await requireTarget(targetId, "member");
 
     const { english } = parseBodySchema.parse(await request.json());
     const prompt = await parseEnglishToPrompt(english);
@@ -31,6 +27,10 @@ export async function POST(
       specPromptVersion: PARSE_PROMPT_VERSION,
     });
   } catch (error) {
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
     if (error instanceof ParseUnavailableError) {
       return NextResponse.json({ error: error.message }, { status: 503 });
     }

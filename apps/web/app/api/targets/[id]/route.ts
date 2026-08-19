@@ -6,7 +6,8 @@ import {
   redactLoginCatalog,
 } from "@witnessai/schema";
 import { z, ZodError } from "zod";
-import { ensureWorkspace } from "@/lib/bootstrap";
+import { AccessError, capabilities, requireTarget } from "@/lib/auth";
+import { accessResponse } from "@/lib/http";
 import { deleteObject } from "@/lib/s3";
 
 export const runtime = "nodejs";
@@ -23,27 +24,31 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
-  await ensureWorkspace();
-  const { id } = await context.params;
-  const target = await prisma.target.findUnique({
-    where: { id },
-    include: {
-      cases: {
-        orderBy: { createdAt: "asc" },
-        include: {
-          runs: {
-            orderBy: { createdAt: "desc" },
-            take: 8,
-            select: { id: true, status: true, createdAt: true },
+  try {
+    const { id } = await context.params;
+    const access = await requireTarget(id, "viewer");
+    const target = await prisma.target.findUnique({
+      where: { id: access.target.id },
+      include: {
+        cases: {
+          orderBy: { createdAt: "asc" },
+          include: {
+            runs: {
+              orderBy: { createdAt: "desc" },
+              take: 8,
+              select: { id: true, status: true, createdAt: true },
+            },
           },
         },
       },
-    },
-  });
-  if (!target) {
-    return NextResponse.json({ error: "Product not found" }, { status: 404 });
+    });
+    if (!target) {
+      return NextResponse.json({ error: "Product not found" }, { status: 404 });
+    }
+    return NextResponse.json(serializeTarget(target, access.role));
+  } catch (error) {
+    return accessResponse(error) ?? NextResponse.json({ error: "Could not load product" }, { status: 500 });
   }
-  return NextResponse.json(serializeTarget(target));
 }
 
 export async function PATCH(
@@ -51,14 +56,13 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    await ensureWorkspace();
     const { id } = await context.params;
-    const existing = await prisma.target.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: "Product not found" }, { status: 404 });
-    }
-
+    const access = await requireTarget(id, "member");
+    const existing = access.target;
     const body = patchTargetSchema.parse(await request.json());
+    if ((body.name || body.baseUrl) && !capabilities(access.role).canManage) {
+      throw new AccessError(403, "You do not have permission to do that");
+    }
     const data: {
       name?: string;
       baseUrl?: string;
@@ -104,8 +108,12 @@ export async function PATCH(
       },
     });
 
-    return NextResponse.json(serializeTarget(target));
+    return NextResponse.json(serializeTarget(target, access.role));
   } catch (error) {
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
     if (error instanceof ZodError) {
       return NextResponse.json(
         { error: error.issues[0]?.message ?? "Invalid product update" },
@@ -117,9 +125,11 @@ export async function PATCH(
   }
 }
 
-function serializeTarget<T extends { loginRecipe: unknown }>(target: T) {
+function serializeTarget<T extends { loginRecipe: unknown }>(target: T, role: import("@/lib/auth").Role) {
+  const caps = capabilities(role);
   return {
     ...target,
-    loginRecipe: redactLoginCatalog(target.loginRecipe),
+    loginRecipe: caps.canEdit ? redactLoginCatalog(target.loginRecipe) : null,
+    ...caps,
   };
 }

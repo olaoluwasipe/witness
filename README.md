@@ -48,7 +48,12 @@ Artifacts land in MinIO (`http://localhost:9032`, user `witness` / `witnesssecre
 | `S3_*` | MinIO (API `localhost:9031`, console `localhost:9032`) |
 | `WEB_URL` | Control plane (`http://localhost:3201`); worker loads the hello fixture from here |
 | `TARGET_TZ` | `Africa/Lagos` (relative times later) |
-| `DEV_AUTH_BYPASS` | Skip Clerk until keys exist |
+| `DEV_AUTH_BYPASS` | `1` skips Clerk and treats the request as owner of the Local workspace |
+| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` / `CLERK_SECRET_KEY` | Clerk sign-up/sign-in (required when bypass is off) |
+| `NEXT_PUBLIC_CLERK_SIGN_IN_URL` / `NEXT_PUBLIC_CLERK_SIGN_UP_URL` | Clerk pages (`/sign-in`, `/sign-up`) |
+| `MAIL_DRIVER` | `resend` or `smtp` for workspace invites; omit to log the accept URL |
+| `RESEND_API_KEY` / `MAIL_FROM` | Resend |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `MAIL_FROM` | SMTP |
 | `AI_PROVIDER` / `AI_BASE_URL` / `AI_API_KEY` | Unused until CaseSpec parsing |
 
 ## Adding a real target later

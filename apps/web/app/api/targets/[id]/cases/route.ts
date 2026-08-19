@@ -6,7 +6,8 @@ import {
   parseUploadedCase,
   type CasePrompt,
 } from "@witnessai/schema";
-import { ensureWorkspace } from "@/lib/bootstrap";
+import { requireTarget } from "@/lib/auth";
+import { accessResponse } from "@/lib/http";
 import {
   readCaseWrite,
   resolveSourceEnglish,
@@ -22,11 +23,7 @@ export async function POST(
 ) {
   try {
     const { id: targetId } = await context.params;
-    await ensureWorkspace();
-    const target = await prisma.target.findUnique({ where: { id: targetId } });
-    if (!target) {
-      return NextResponse.json({ error: "Product not found" }, { status: 404 });
-    }
+    const { target } = await requireTarget(targetId, "member");
 
     const contentType = request.headers.get("content-type") ?? "";
     const { writes: incoming, skipExisting } = await readCaseWrites(request, contentType);
@@ -82,6 +79,10 @@ export async function POST(
       created,
     });
   } catch (error) {
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
     const message =
       error instanceof Error ? error.message : "Could not save the test case";
     return NextResponse.json({ error: message }, { status: 400 });

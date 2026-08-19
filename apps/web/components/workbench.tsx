@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { CASE_SEVERITIES, isAnonymousPersona, type CasePrompt, type CasePromptStep, type RedactedLoginCatalog } from "@witnessai/schema";
 import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
 import { FilesPanel } from "@/components/files-panel";
+import { UserMenu } from "@/components/user-menu";
 import { rememberProduct } from "@/lib/recents";
 
 type RunSummary = { id: string; status: string; createdAt: string };
@@ -25,6 +26,10 @@ type Product = {
   loginRecipe: RedactedLoginCatalog | null;
   showCursor: boolean;
   cases: ProductCase[];
+  role?: string;
+  canRun?: boolean;
+  canEdit?: boolean;
+  canManage?: boolean;
 };
 
 type Step = {
@@ -464,7 +469,7 @@ async function patchCase(caseId: string, prompt: CasePrompt, sourceEnglish?: str
   return data.id;
 }
 
-export function Workbench({ productId }: { productId: string }) {
+export function Workbench({ productId, clerk }: { productId: string; clerk: boolean }) {
   const [product, setProduct] = useState<Product | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [run, setRun] = useState<Run | null>(null);
@@ -742,6 +747,8 @@ export function Workbench({ productId }: { productId: string }) {
   const running = Boolean(runStatus && LIVE_RUN_STATUSES.includes(runStatus));
   const batchLive = Boolean(batch && batch.items.some((item) => LIVE_RUN_STATUSES.includes(item.status)));
   const tally = batch ? batchTally(batch) : null;
+  const canEdit = product?.canEdit !== false;
+  const canRun = product?.canRun !== false;
   const errorCounts = runErrorCounts(run);
   const video = run?.artifacts.find((artifact) => artifact.kind === "video");
   const selectedStep =
@@ -1093,7 +1100,7 @@ export function Workbench({ productId }: { productId: string }) {
         run={run}
         busy={busy}
         expanded={expandedCaseIds.has(testCase.id)}
-        draggable={folderGroups.hasFolders && !busy}
+        draggable={folderGroups.hasFolders && !busy && canEdit}
         dragging={dragging?.kind === "case" && dragging.id === testCase.id}
         onToggleRuns={() => toggleCaseExpanded(testCase.id)}
         onSelectCase={() => {
@@ -1103,7 +1110,7 @@ export function Workbench({ productId }: { productId: string }) {
           setTab("case");
           setRun(null);
         }}
-        onDuplicate={() => void duplicateCase(testCase)}
+        onDuplicate={canEdit ? () => void duplicateCase(testCase) : undefined}
         onSelectRun={(runId) => {
           setSelection({ kind: "run", caseId: testCase.id, runId });
           setTab("browser");
@@ -1154,7 +1161,7 @@ export function Workbench({ productId }: { productId: string }) {
           ) : null}
         </div>
         <div className="flex items-center gap-2">
-          {product ? (
+          {product && canEdit ? (
             <>
               <LoginPanel
                 product={product}
@@ -1177,7 +1184,7 @@ export function Workbench({ productId }: { productId: string }) {
               />
             </>
           ) : null}
-          {selectedCase ? (
+          {selectedCase && canEdit ? (
             <button
               type="button"
               disabled={busy || running || batchLive}
@@ -1187,7 +1194,7 @@ export function Workbench({ productId }: { productId: string }) {
               Delete
             </button>
           ) : null}
-          {running || batchLive ? (
+          {canRun && (running || batchLive) ? (
             <button
               type="button"
               onClick={() => void stopRun()}
@@ -1195,7 +1202,7 @@ export function Workbench({ productId }: { productId: string }) {
             >
               Stop
             </button>
-          ) : selectedCase ? (
+          ) : selectedCase && canRun ? (
             <button
               type="button"
               disabled={busy}
@@ -1205,6 +1212,7 @@ export function Workbench({ productId }: { productId: string }) {
               {busy ? "Starting…" : "Run case"}
             </button>
           ) : null}
+          <UserMenu clerk={clerk} />
         </div>
       </header>
 
@@ -1221,34 +1229,38 @@ export function Workbench({ productId }: { productId: string }) {
               Test cases
             </span>
             <div className="flex gap-2">
-              <button
-                type="button"
-                className="text-[11px] text-zinc-400 hover:text-zinc-200"
-                onClick={() => {
-                  setDraft(emptyPrompt("/"));
-                  setSourceEnglish("");
-                  setSelection({ kind: "new-case" });
-                  setTab("case");
-                  setRun(null);
-                }}
-              >
-                Add case
-              </button>
-              <button
-                type="button"
-                className="text-[11px] text-zinc-400 hover:text-zinc-200"
-                onClick={() => fileRef.current?.click()}
-              >
-                Upload CSV
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-                onClick={() => void importSampleCsv()}
-              >
-                Sample
-              </button>
+              {canEdit ? (
+                <>
+                  <button
+                    type="button"
+                    className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                    onClick={() => {
+                      setDraft(emptyPrompt("/"));
+                      setSourceEnglish("");
+                      setSelection({ kind: "new-case" });
+                      setTab("case");
+                      setRun(null);
+                    }}
+                  >
+                    Add case
+                  </button>
+                  <button
+                    type="button"
+                    className="text-[11px] text-zinc-400 hover:text-zinc-200"
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    Upload CSV
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
+                    onClick={() => void importSampleCsv()}
+                  >
+                    Sample
+                  </button>
+                </>
+              ) : null}
             </div>
           </div>
           <input
@@ -1343,7 +1355,7 @@ export function Workbench({ productId }: { productId: string }) {
               <div className="flex flex-wrap gap-x-3 gap-y-1">
                 <button
                   type="button"
-                  disabled={busy || running || batchLive || product.cases.length === 0}
+                  disabled={busy || running || batchLive || !canRun || product.cases.length === 0}
                   className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
                   onClick={() => void startBatch(product.cases)}
                 >
@@ -1351,7 +1363,7 @@ export function Workbench({ productId }: { productId: string }) {
                 </button>
                 <button
                   type="button"
-                  disabled={busy || running || batchLive || visibleCases.length === 0}
+                  disabled={busy || running || batchLive || !canRun || visibleCases.length === 0}
                   className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
                   onClick={() => void startBatch(visibleCases)}
                 >
@@ -1359,7 +1371,7 @@ export function Workbench({ productId }: { productId: string }) {
                 </button>
                 <button
                   type="button"
-                  disabled={busy || running || batchLive || untestedCases.length === 0}
+                  disabled={busy || running || batchLive || !canRun || untestedCases.length === 0}
                   className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
                   onClick={() => void startBatch(untestedCases)}
                 >
@@ -1398,9 +1410,9 @@ export function Workbench({ productId }: { productId: string }) {
                         count={group.cases.length}
                         collapsed={collapsed}
                         dropActive={dropKey === key}
-                        reorderable={!busy}
+                        reorderable={!busy && canEdit}
                         dragging={dragging?.kind === "folder" && dragging.name.toLowerCase() === key}
-                        runDisabled={busy || running || batchLive || group.cases.length === 0}
+                        runDisabled={busy || running || batchLive || !canRun || group.cases.length === 0}
                         onToggle={() => toggleFolderCollapsed(group.name)}
                         onRun={() => void startBatch(group.cases)}
                         onFolderDragStart={(event) => {
@@ -1431,7 +1443,7 @@ export function Workbench({ productId }: { productId: string }) {
                       dropActive={dropKey === "ungrouped"}
                       reorderable={false}
                       dragging={false}
-                      runDisabled={busy || running || batchLive || folderGroups.ungrouped.length === 0}
+                      runDisabled={busy || running || batchLive || !canRun || folderGroups.ungrouped.length === 0}
                       onToggle={() => toggleFolderCollapsed("ungrouped")}
                       onRun={() => void startBatch(folderGroups.ungrouped)}
                     />
@@ -1495,6 +1507,7 @@ export function Workbench({ productId }: { productId: string }) {
                 busy={busy}
                 files={testFiles}
                 folders={productFolders}
+                readOnly={!canEdit}
                 onSaveCase={() => void saveCase()}
               />
             ) : null}
@@ -1544,6 +1557,7 @@ function CasePane({
   busy,
   files,
   folders,
+  readOnly,
   onSaveCase,
 }: {
   selection: Selection | null;
@@ -1556,6 +1570,7 @@ function CasePane({
   busy: boolean;
   files: string[];
   folders: string[];
+  readOnly?: boolean;
   onSaveCase: () => void;
 }) {
   const [parseError, setParseError] = useState<string | null>(null);
@@ -1595,7 +1610,7 @@ function CasePane({
             </h2>
             <button
               type="button"
-              disabled={busy || parsing || !sourceEnglish.trim()}
+              disabled={busy || parsing || readOnly || !sourceEnglish.trim()}
               onClick={() => void turnIntoSteps()}
               className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
             >
@@ -1608,6 +1623,7 @@ function CasePane({
           <textarea
             value={sourceEnglish}
             onChange={(event) => setSourceEnglish(event.target.value)}
+            readOnly={readOnly}
             rows={8}
             placeholder={"Case: Schedule a virtual viewing\nWhere: /crm/viewings\nWhen: logged-in admin\nWhat:\n  1. Open /crm/viewings\n  2. Submit\nExpect:\n  - Dashboard"}
             className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500"
@@ -1623,6 +1639,7 @@ function CasePane({
           onChange={setDraft}
           onSubmit={onSaveCase}
           busy={busy}
+          readOnly={readOnly}
           submitLabel={testCase ? "Save changes" : "Save case"}
           personas={product?.loginRecipe?.personas.map((entry) => entry.name) ?? []}
           folders={folders}
@@ -1763,7 +1780,7 @@ function ExplorerCase({
   dragging: boolean;
   onToggleRuns: () => void;
   onSelectCase: () => void;
-  onDuplicate: () => void;
+  onDuplicate?: () => void;
   onSelectRun: (runId: string) => void;
   onSelectStep: (runId: string, stepId: string) => void;
   onCaseDragStart?: (event: DragEvent<HTMLDivElement>) => void;
@@ -1813,17 +1830,19 @@ function ExplorerCase({
             }}
           />
         </div>
-        <button
-          type="button"
-          draggable={false}
-          disabled={busy}
-          aria-label={`Duplicate ${testCase.title}`}
-          title="Duplicate case"
-          onClick={onDuplicate}
-          className="flex w-7 shrink-0 items-center justify-center text-zinc-600 hover:text-zinc-200 disabled:opacity-40"
-        >
-          <DuplicateIcon />
-        </button>
+        {onDuplicate ? (
+          <button
+            type="button"
+            draggable={false}
+            disabled={busy}
+            aria-label={`Duplicate ${testCase.title}`}
+            title="Duplicate case"
+            onClick={onDuplicate}
+            className="flex w-7 shrink-0 items-center justify-center text-zinc-600 hover:text-zinc-200 disabled:opacity-40"
+          >
+            <DuplicateIcon />
+          </button>
+        ) : null}
       </div>
       {expanded
         ? testCase.runs.map((summary) => (

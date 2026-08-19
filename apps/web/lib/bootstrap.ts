@@ -25,22 +25,15 @@ export const HELLO_PROMPT: CasePrompt = {
   },
 };
 
-export async function ensureWorkspace() {
-  let workspace = await prisma.workspace.findFirst({
-    orderBy: { createdAt: "asc" },
-  });
-  if (!workspace) {
-    workspace = await prisma.workspace.create({ data: { name: "Local" } });
-  }
-
+export async function ensureHelloFixture(workspaceId: string) {
   const webUrl = process.env.WEB_URL ?? "http://localhost:3201";
   let helloTarget = await prisma.target.findFirst({
-    where: { workspaceId: workspace.id, name: "Hello fixture" },
+    where: { workspaceId, name: "Hello fixture" },
   });
   if (!helloTarget) {
     helloTarget = await prisma.target.create({
       data: {
-        workspaceId: workspace.id,
+        workspaceId,
         name: "Hello fixture",
         baseUrl: webUrl,
       },
@@ -62,7 +55,7 @@ export async function ensureWorkspace() {
     const spec = compilePromptToSpec(HELLO_PROMPT);
     await prisma.case.create({
       data: {
-        workspaceId: workspace.id,
+        workspaceId,
         targetId: helloTarget.id,
         title: spec.title,
         sourceEnglish: promptToSourceEnglish(HELLO_PROMPT),
@@ -74,7 +67,7 @@ export async function ensureWorkspace() {
     });
   }
 
-  return workspace;
+  return helloTarget;
 }
 
 export function canExecuteHello(route: string | undefined, title: string) {

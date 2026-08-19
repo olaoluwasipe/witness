@@ -1,0 +1,244 @@
+import { cookies } from "next/headers";
+import { prisma } from "@witnessai/db";
+import { clerkEnabled, isAuthBypass } from "@/lib/auth-env";
+import { ensureHelloFixture } from "@/lib/bootstrap";
+
+export { clerkEnabled, isAuthBypass } from "@/lib/auth-env";
+
+export const WORKSPACE_COOKIE = "witnessai.workspaceId";
+
+export const ROLES = ["viewer", "member", "admin", "owner"] as const;
+export type Role = (typeof ROLES)[number];
+
+const ROLE_RANK: Record<Role, number> = {
+  viewer: 0,
+  member: 1,
+  admin: 2,
+  owner: 3,
+};
+
+export type Access = {
+  user: { id: string; email: string; name: string | null; clerkUserId: string };
+  workspace: { id: string; name: string };
+  role: Role;
+};
+
+export class AccessError extends Error {
+  constructor(
+    readonly status: 401 | 403 | 404,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AccessError";
+  }
+}
+
+export function isRole(value: string): value is Role {
+  return ROLES.includes(value as Role);
+}
+
+export function roleAtLeast(role: Role, min: Role) {
+  return ROLE_RANK[role] >= ROLE_RANK[min];
+}
+
+export function capabilities(role: Role) {
+  return {
+    role,
+    canRun: roleAtLeast(role, "member"),
+    canEdit: roleAtLeast(role, "member"),
+    canManage: roleAtLeast(role, "admin"),
+    canInvite: roleAtLeast(role, "admin"),
+    canOwn: role === "owner",
+  };
+}
+
+export async function requireAccess(options: { minRole?: Role } = {}): Promise<Access> {
+  const minRole = options.minRole ?? "viewer";
+  const user = await upsertCurrentUser();
+  const { workspace, role } = await resolveWorkspace(user.id);
+  if (!roleAtLeast(role, minRole)) {
+    throw new AccessError(403, "You do not have permission to do that");
+  }
+  return { user, workspace, role };
+}
+
+export async function requireTarget(id: string, minRole: Role = "viewer") {
+  const access = await requireAccess({ minRole });
+  const target = await prisma.target.findFirst({
+    where: { id, workspaceId: access.workspace.id },
+  });
+  if (!target) {
+    throw new AccessError(404, "Product not found");
+  }
+  return { ...access, target };
+}
+
+export async function requireCase(id: string, minRole: Role = "viewer") {
+  const access = await requireAccess({ minRole });
+  const testCase = await prisma.case.findFirst({
+    where: { id, workspaceId: access.workspace.id },
+    include: { target: true },
+  });
+  if (!testCase) {
+    throw new AccessError(404, "Case not found");
+  }
+  return { ...access, testCase };
+}
+
+export async function requireRun(id: string, minRole: Role = "viewer") {
+  const access = await requireAccess({ minRole });
+  const run = await prisma.run.findFirst({
+    where: {
+      id,
+      OR: [{ target: { workspaceId: access.workspace.id } }, { case: { workspaceId: access.workspace.id } }],
+    },
+  });
+  if (!run) {
+    throw new AccessError(404, "Run not found");
+  }
+  return { ...access, run };
+}
+
+export async function listUserWorkspaces(userId: string) {
+  const rows = await prisma.membership.findMany({
+    where: { userId },
+    include: { workspace: true },
+    orderBy: { createdAt: "asc" },
+  });
+  return rows.map((row) => ({
+    id: row.workspace.id,
+    name: row.workspace.name,
+    role: isRole(row.role) ? row.role : "viewer",
+  }));
+}
+
+export async function switchWorkspace(userId: string, workspaceId: string) {
+  const membership = await prisma.membership.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId } },
+    include: { workspace: true },
+  });
+  if (!membership) {
+    throw new AccessError(404, "Workspace not found");
+  }
+  const jar = await cookies();
+  jar.set(WORKSPACE_COOKIE, workspaceId, {
+    path: "/",
+    sameSite: "lax",
+    httpOnly: true,
+  });
+  return membership.workspace;
+}
+
+export async function createWorkspaceFor(userId: string, name: string) {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    throw new Error("Workspace name is required");
+  }
+  const workspace = await prisma.workspace.create({ data: { name: trimmed } });
+  await prisma.membership.create({
+    data: { workspaceId: workspace.id, userId, role: "owner" },
+  });
+  await ensureHelloFixture(workspace.id);
+  await switchWorkspace(userId, workspace.id);
+  return workspace;
+}
+
+export async function deleteCurrentWorkspace(userId: string, workspaceId: string) {
+  const membership = await prisma.membership.findUnique({
+    where: { workspaceId_userId: { workspaceId, userId } },
+  });
+  if (!membership) {
+    throw new AccessError(404, "Workspace not found");
+  }
+  if (membership.role !== "owner") {
+    throw new AccessError(403, "Only the owner can delete this workspace");
+  }
+  await prisma.workspace.delete({ where: { id: workspaceId } });
+  const remaining = await listUserWorkspaces(userId);
+  const jar = await cookies();
+  const next = remaining[0];
+  if (next) {
+    jar.set(WORKSPACE_COOKIE, next.id, { path: "/", sameSite: "lax", httpOnly: true });
+  } else {
+    jar.delete(WORKSPACE_COOKIE);
+  }
+  return remaining[0] ?? null;
+}
+
+async function upsertCurrentUser() {
+  if (isAuthBypass() || !clerkEnabled()) {
+    return upsertUser({
+      clerkUserId: "dev-bypass",
+      email: "dev@localhost",
+      name: "Local tester",
+    });
+  }
+
+  const { auth, currentUser } = await import("@clerk/nextjs/server");
+  const { userId } = await auth();
+  if (!userId) {
+    throw new AccessError(401, "Sign in");
+  }
+  const clerkUser = await currentUser();
+  const email =
+    clerkUser?.primaryEmailAddress?.emailAddress ??
+    clerkUser?.emailAddresses[0]?.emailAddress ??
+    `${userId}@users.clerk`;
+  const name = [clerkUser?.firstName, clerkUser?.lastName].filter(Boolean).join(" ") || clerkUser?.username || null;
+  return upsertUser({ clerkUserId: userId, email, name });
+}
+
+async function upsertUser(input: { clerkUserId: string; email: string; name: string | null }) {
+  return prisma.user.upsert({
+    where: { clerkUserId: input.clerkUserId },
+    create: input,
+    update: { email: input.email, name: input.name },
+  });
+}
+
+async function resolveWorkspace(userId: string) {
+  const workspaces = await listUserWorkspaces(userId);
+  if (workspaces.length === 0) {
+    const claimed = await claimOrCreateWorkspace(userId);
+    return { workspace: claimed, role: "owner" as const };
+  }
+
+  const jar = await cookies();
+  const preferred = jar.get(WORKSPACE_COOKIE)?.value;
+  const current = workspaces.find((item) => item.id === preferred) ?? workspaces[0];
+  if (!current) {
+    throw new AccessError(404, "Workspace not found");
+  }
+  if (preferred !== current.id) {
+    jar.set(WORKSPACE_COOKIE, current.id, { path: "/", sameSite: "lax", httpOnly: true });
+  }
+  return { workspace: { id: current.id, name: current.name }, role: current.role };
+}
+
+async function claimOrCreateWorkspace(userId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const local = await prisma.workspace.findFirst({
+    orderBy: { createdAt: "asc" },
+    include: { memberships: true },
+  });
+  if (local && local.memberships.length === 0) {
+    await prisma.membership.create({
+      data: { workspaceId: local.id, userId, role: "owner" },
+    });
+    await ensureHelloFixture(local.id);
+    return { id: local.id, name: local.name };
+  }
+
+  const name = workspaceNameFor(user?.name, user?.email);
+  const workspace = await prisma.workspace.create({ data: { name } });
+  await prisma.membership.create({
+    data: { workspaceId: workspace.id, userId, role: "owner" },
+  });
+  await ensureHelloFixture(workspace.id);
+  return workspace;
+}
+
+function workspaceNameFor(name: string | null | undefined, email: string | null | undefined) {
+  const base = name?.trim() || email?.split("@")[0] || "Personal";
+  return `${base}'s workspace`;
+}

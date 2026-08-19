@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
 import { casePromptSchema, compilePromptToSpec } from "@witnessai/schema";
+import { requireCase } from "@/lib/auth";
+import { accessResponse } from "@/lib/http";
 import {
   readCaseWrite,
   resolveSourceEnglish,
@@ -16,10 +18,7 @@ export async function PATCH(
 ) {
   try {
     const { id } = await context.params;
-    const existing = await prisma.case.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: "Case not found" }, { status: 404 });
-    }
+    const { testCase: existing } = await requireCase(id, "member");
 
     const body: unknown = await request.json();
     const write = readCaseWrite(body);
@@ -55,6 +54,10 @@ export async function PATCH(
 
     return NextResponse.json(updated);
   } catch (error) {
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
     const message =
       error instanceof Error ? error.message : "Could not update the test case";
     return NextResponse.json({ error: message }, { status: 400 });
@@ -67,13 +70,14 @@ export async function DELETE(
 ) {
   try {
     const { id } = await context.params;
-    const existing = await prisma.case.findUnique({ where: { id } });
-    if (!existing) {
-      return NextResponse.json({ error: "Case not found" }, { status: 404 });
-    }
+    await requireCase(id, "member");
     await prisma.case.delete({ where: { id } });
     return NextResponse.json({ id, deleted: true });
   } catch (error) {
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
     const message =
       error instanceof Error ? error.message : "Could not delete the test case";
     return NextResponse.json({ error: message }, { status: 400 });

@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
 import { z, ZodError } from "zod";
 import { enqueueSpecRun } from "@/lib/queue";
+import { requireTarget } from "@/lib/auth";
+import { accessResponse } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,10 +16,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const { id: targetId } = await context.params;
   try {
     const body = bodySchema.parse(await request.json());
-    const target = await prisma.target.findUnique({ where: { id: targetId }, select: { id: true } });
-    if (!target) {
-      return NextResponse.json({ error: "Product not found" }, { status: 404 });
-    }
+    await requireTarget(targetId, "member");
 
     const uniqueIds = [...new Set(body.caseIds)];
     const cases = await prisma.case.findMany({
@@ -46,6 +45,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
     return NextResponse.json({ runs });
   } catch (error) {
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
     if (error instanceof ZodError) {
       return NextResponse.json({ error: error.issues[0]?.message ?? "Choose cases to run" }, { status: 400 });
     }

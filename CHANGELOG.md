@@ -19,6 +19,9 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Auth** — Clerk sign-up/sign-in with `DEV_AUTH_BYPASS` for local; APIs require a workspace membership.
+- **Workspaces** — switch or create a workspace on the products home; first signup claims Local.
+- **Invites** — owners and admins email (or copy) an accept link; roles are viewer, member, admin, and owner.
 - **Folder drag-and-drop** — drag a case onto a folder or Ungrouped; drag a folder header to reorder groups.
 - **Explorer filters** — persona, severity, and category sit behind Filters next to search; severity is color-coded on each row and on the case form.
 - **Batch runs** — Run all, Run visible, Run untested, or Run on a folder; progress in the header; Stop clears the rest of the queue.
