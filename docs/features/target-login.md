@@ -28,4 +28,4 @@ APIs never return the raw password. See `named-logins.md` for multiple roles.
 - Blank field targets still try a built-in list (Email, Username, Sign in, Login, …).
 - `cookie` and `magicUrl` recipes are typed but not implemented.
 - No headed “record login” capture (worker is headless).
-- Credentials live in Postgres JSON (local-dev, not a secret store).
+- Credentials live in Postgres JSON. Set `DATA_ENCRYPTION_KEY` to encrypt passwords at rest (see `secret-steps.md`).

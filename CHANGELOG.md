@@ -19,6 +19,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Encrypted secrets** — Login passwords and secret set/choose values use AES-GCM when `DATA_ENCRYPTION_KEY` is set; the run log and English hide those values.
 - **Auth** — Clerk sign-up/sign-in with `DEV_AUTH_BYPASS` for local; APIs require a workspace membership.
 - **Workspaces** — switch or create a workspace on the products home; first signup claims Local.
 - **Invites** — owners and admins email (or copy) an accept link; roles are viewer, member, admin, and owner.

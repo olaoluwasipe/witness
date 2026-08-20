@@ -89,6 +89,7 @@ export const caseSpecActionStepSchema = z.object({
   target: z.string().optional(),
   value: z.string().optional(),
   as: targetKindSchema.optional(),
+  secret: z.boolean().optional(),
   if: stepGuardSchema.optional(),
   unless: stepGuardSchema.optional(),
 });

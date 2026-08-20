@@ -5,7 +5,6 @@ import { chromium, type Browser, type BrowserContext, type Locator, type Page } 
 import { prisma } from "@witnessai/db";
 import {
   caseSpecSchema,
-  parseLoginCatalog,
   resolveLoginPersona,
   shouldUseSavedLogin,
   isAnonymousPersona,
@@ -24,6 +23,7 @@ import {
   type TraceAction,
   type TraceActionType,
 } from "@witnessai/schema";
+import { openLoginCatalog, openSpecSecrets } from "@witnessai/schema/at-rest";
 import {
   applyLoginRecipe,
   loadStorageState,
@@ -41,6 +41,14 @@ const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 const STEP_DWELL_MS = 1_100;
 const ACTION_SETTLE_MS = 350;
 const GUARD_TIMEOUT_MS = 800;
+const SECRET_MASK = "••••";
+
+function publicStepValue(step: { secret?: boolean }, value: string | null | undefined) {
+  if (step.secret) {
+    return SECRET_MASK;
+  }
+  return value ?? null;
+}
 
 const HELLO_SPEC: CaseSpec = caseSpecSchema.parse({
   version: "1",
@@ -92,10 +100,10 @@ export async function runSpec(runId: string) {
     return;
   }
 
-  const { spec, target } = loadSpecAndTarget(record);
+  const { spec, sealedSpec, target } = loadSpecAndTarget(record);
   const claimed = await prisma.run.updateMany({
     where: { id: runId, status: "queued" },
-    data: { status: "running", startedAt, specSnapshot: spec },
+    data: { status: "running", startedAt, specSnapshot: sealedSpec },
   });
   if (claimed.count === 0 || (await cancel.check())) {
     if (await cancel.check()) {
@@ -139,7 +147,7 @@ export async function runSpec(runId: string) {
   };
 
   try {
-    const catalog = parseLoginCatalog(target.loginRecipe);
+    const catalog = openLoginCatalog(target.loginRecipe);
     if (
       shouldUseSavedLogin(spec.setup) &&
       !isAnonymousPersona(spec.setup?.persona) &&
@@ -262,7 +270,7 @@ export async function runSpec(runId: string) {
             url: sessionPage.url(),
             selector: step.target ?? step.route ?? null,
             candidates: [],
-            value: step.value ?? null,
+            value: publicStepValue(step, step.value),
             screenshot: null,
             ok: true,
             skipped: true,
@@ -327,7 +335,7 @@ export async function runSpec(runId: string) {
                 url: sessionPage.url(),
                 selector: step.target ?? step.route ?? null,
                 candidates: [],
-                value: step.value ?? null,
+                value: publicStepValue(step, step.value),
                 screenshot,
                 ok: true,
                 skipped: true,
@@ -367,7 +375,7 @@ export async function runSpec(runId: string) {
               url: sessionPage.url(),
               selector: result.selector,
               candidates: result.candidates,
-              value: result.value,
+              value: publicStepValue(step, result.value),
               screenshot,
               ok: true,
               error: null,
@@ -387,7 +395,7 @@ export async function runSpec(runId: string) {
               url: sessionPage.url(),
               selector: step.target ?? step.route ?? null,
               candidates: [],
-              value: step.value ?? null,
+              value: publicStepValue(step, step.value),
               screenshot,
               ok: false,
               error: message,
@@ -553,17 +561,17 @@ function loadSpecAndTarget(record: {
     loginRecipe: unknown;
     showCursor: boolean;
   } | null;
-}): { spec: CaseSpec; target: TargetConfig } {
+}): { spec: CaseSpec; sealedSpec: CaseSpec; target: TargetConfig } {
   const rawSpec = record.case?.spec ?? record.specSnapshot;
-  const spec = rawSpec
-    ? caseSpecSchema.parse(rawSpec)
-    : HELLO_SPEC;
+  const sealedSpec = rawSpec ? caseSpecSchema.parse(rawSpec) : HELLO_SPEC;
+  const spec = openSpecSecrets(sealedSpec);
   const row = record.case?.target ?? record.target;
   const baseUrl =
     row?.baseUrl ?? process.env.WEB_URL ?? "http://localhost:3201";
 
   return {
     spec,
+    sealedSpec,
     target: {
       id: row?.id,
       baseUrl,

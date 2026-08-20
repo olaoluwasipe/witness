@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
-import { casePromptSchema, compilePromptToSpec } from "@witnessai/schema";
+import { casePromptSchema } from "@witnessai/schema";
 import { requireCase } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
-import {
-  readCaseWrite,
-  resolveSourceEnglish,
-  resolveSpecPromptVersion,
-} from "@/lib/case-write";
+import { persistCaseFields } from "@/lib/case-secrets";
+import { readCaseWrite } from "@/lib/case-write";
+import { revealPromptSecrets, revealSpecSecrets } from "@witnessai/schema/at-rest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,29 +28,22 @@ export async function PATCH(
       );
     }
     const prompt = parsed.data;
-
-    const spec = compilePromptToSpec(prompt);
-    const updated = await prisma.case.update({
-      where: { id },
-      data: {
-        title: spec.title,
-        sourceEnglish: resolveSourceEnglish({
-          prompt,
-          incoming: write?.sourceEnglish,
-          existing: existing.sourceEnglish,
-          existingVersion: existing.specPromptVersion,
-        }),
-        prompt,
-        spec,
-        specPromptVersion: resolveSpecPromptVersion({
-          incomingSourceEnglish: write?.sourceEnglish,
-          existingVersion: existing.specPromptVersion,
-        }),
-        status: "ready",
-      },
+    const fields = persistCaseFields(prompt, {
+      incomingSourceEnglish: write?.sourceEnglish,
+      existingSourceEnglish: existing.sourceEnglish,
+      existingVersion: existing.specPromptVersion,
     });
 
-    return NextResponse.json(updated);
+    const updated = await prisma.case.update({
+      where: { id },
+      data: fields,
+    });
+
+    return NextResponse.json({
+      ...updated,
+      prompt: revealPromptSecrets(updated.prompt, true),
+      spec: revealSpecSecrets(updated.spec, true),
+    });
   } catch (error) {
     const denied = accessResponse(error);
     if (denied) {

@@ -5,6 +5,7 @@ import {
   mergeLoginCatalog,
   redactLoginCatalog,
 } from "@witnessai/schema";
+import { revealPromptSecrets, revealSpecSecrets, sealLoginCatalog } from "@witnessai/schema/at-rest";
 import { z, ZodError } from "zod";
 import { AccessError, capabilities, requireTarget } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
@@ -78,7 +79,7 @@ export async function PATCH(
     }
     if (body.loginRecipe !== undefined) {
       const previousKeys = catalogStorageKeys(existing.loginRecipe);
-      const next = mergeLoginCatalog(existing.loginRecipe, body.loginRecipe);
+      const next = sealLoginCatalog(mergeLoginCatalog(existing.loginRecipe, body.loginRecipe));
       data.loginRecipe = next;
       const nextKeys = new Set(catalogStorageKeys(next));
       for (const key of previousKeys) {
@@ -125,11 +126,21 @@ export async function PATCH(
   }
 }
 
-function serializeTarget<T extends { loginRecipe: unknown }>(target: T, role: import("@/lib/auth").Role) {
+function serializeTarget<
+  T extends {
+    loginRecipe: unknown;
+    cases?: Array<{ prompt: unknown; spec: unknown }>;
+  },
+>(target: T, role: import("@/lib/auth").Role) {
   const caps = capabilities(role);
   return {
     ...target,
     loginRecipe: caps.canEdit ? redactLoginCatalog(target.loginRecipe) : null,
+    cases: target.cases?.map((testCase) => ({
+      ...testCase,
+      prompt: revealPromptSecrets(testCase.prompt, caps.canEdit),
+      spec: revealSpecSecrets(testCase.spec, caps.canEdit),
+    })),
     ...caps,
   };
 }

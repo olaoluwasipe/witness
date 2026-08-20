@@ -4,6 +4,7 @@ import {
   personaSlug,
   type LoginRecipe,
 } from "@witnessai/schema";
+import { sealLoginRecipe } from "@witnessai/schema/at-rest";
 import type { BrowserContext, BrowserContextOptions, Page } from "playwright";
 import { resolveLocator } from "../locators.js";
 import { clickLocator, fillLocator } from "../pointer.js";
@@ -96,10 +97,13 @@ export async function persistStorageState(
       return entry;
     }
     found = true;
+    if (entry.recipe.kind === "credentials" || entry.recipe.kind === "storageState") {
+      return { name: entry.name, recipe: { ...entry.recipe, storageStateKey: key } };
+    }
     return { name: entry.name, recipe: nextRecipe };
   });
   if (!found) {
-    personas.push({ name: personaName, recipe: nextRecipe });
+    personas.push({ name: personaName, recipe: sealLoginRecipe(nextRecipe) });
   }
 
   await prisma.target.update({

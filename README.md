@@ -54,6 +54,7 @@ Artifacts land in MinIO (`http://localhost:9032`, user `witness` / `witnesssecre
 | `MAIL_DRIVER` | `resend` or `smtp` for workspace invites; omit to log the accept URL |
 | `RESEND_API_KEY` / `MAIL_FROM` | Resend |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `MAIL_FROM` | SMTP |
+| `DATA_ENCRYPTION_KEY` | Optional 32-byte hex; encrypts Login passwords and secret step values at rest. Web and worker must match. |
 | `AI_PROVIDER` / `AI_BASE_URL` / `AI_API_KEY` | Unused until CaseSpec parsing |
 
 ## Adding a real target later

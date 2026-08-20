@@ -576,9 +576,14 @@ function ActionCard({
         <select
           disabled={disabled}
           value={step.intent}
-          onChange={(event) =>
-            onChange({ ...step, intent: event.target.value as (typeof INTENTS)[number] })
-          }
+          onChange={(event) => {
+            const intent = event.target.value as (typeof INTENTS)[number];
+            onChange({
+              ...step,
+              intent,
+              secret: intent === "set" || intent === "choose" ? step.secret : undefined,
+            });
+          }}
           className={inputClass}
         >
           {INTENTS.map((intent) => (
@@ -626,6 +631,8 @@ function ActionCard({
           ) : (
             <input
               disabled={disabled}
+              type={step.secret ? "password" : "text"}
+              autoComplete="off"
               value={step.value ?? ""}
               onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
               placeholder="value"
@@ -639,6 +646,19 @@ function ActionCard({
           )}
         </div>
       </div>
+      {(step.intent === "set" || step.intent === "choose") && !usesFile ? (
+        <label className="flex items-center gap-1.5 text-[10px] text-zinc-500">
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={Boolean(step.secret)}
+            onChange={(event) =>
+              onChange({ ...step, secret: event.target.checked ? true : undefined })
+            }
+          />
+          Secret — encrypted at rest, hidden in English and the run log
+        </label>
+      ) : null}
       <div className="grid gap-2 sm:grid-cols-[8rem_1fr]">
         <select
           disabled={disabled}

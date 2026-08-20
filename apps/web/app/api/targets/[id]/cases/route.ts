@@ -1,18 +1,15 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
 import {
-  compilePromptToSpec,
   parseCaseIngest,
   parseUploadedCase,
   type CasePrompt,
 } from "@witnessai/schema";
 import { requireTarget } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
-import {
-  readCaseWrite,
-  resolveSourceEnglish,
-  resolveSpecPromptVersion,
-} from "@/lib/case-write";
+import { persistCaseFields } from "@/lib/case-secrets";
+import { readCaseWrite } from "@/lib/case-write";
+import { revealPromptSecrets, revealSpecSecrets } from "@witnessai/schema/at-rest";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,22 +41,14 @@ export async function POST(
 
     const created = await prisma.$transaction(
       writes.map((write) => {
-        const spec = compilePromptToSpec(write.prompt);
+        const fields = persistCaseFields(write.prompt, {
+          incomingSourceEnglish: write.sourceEnglish,
+        });
         return prisma.case.create({
           data: {
             workspaceId: target.workspaceId,
             targetId: target.id,
-            title: spec.title,
-            sourceEnglish: resolveSourceEnglish({
-              prompt: write.prompt,
-              incoming: write.sourceEnglish,
-            }),
-            prompt: write.prompt,
-            spec,
-            specPromptVersion: resolveSpecPromptVersion({
-              incomingSourceEnglish: write.sourceEnglish,
-            }),
-            status: "ready",
+            ...fields,
           },
         });
       }),
@@ -70,13 +59,23 @@ export async function POST(
       if (!only) {
         throw new Error("Could not save the test case");
       }
-      return NextResponse.json({ ...only, count: 1, ids: [only.id] });
+      return NextResponse.json({
+        ...only,
+        prompt: revealPromptSecrets(only.prompt, true),
+        spec: revealSpecSecrets(only.spec, true),
+        count: 1,
+        ids: [only.id],
+      });
     }
 
     return NextResponse.json({
       count: created.length,
       ids: created.map((item) => item.id),
-      created,
+      created: created.map((item) => ({
+        ...item,
+        prompt: revealPromptSecrets(item.prompt, true),
+        spec: revealSpecSecrets(item.spec, true),
+      })),
     });
   } catch (error) {
     const denied = accessResponse(error);
