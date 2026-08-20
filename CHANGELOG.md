@@ -13,6 +13,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- **Invite route** — `hashInviteToken` is no longer a Route export, so `next build` succeeds.
 - **Run status** — the workbench picks up passed/failed/cancelled without a refresh.
 - **Sample cases** — Sample skips titles already on the product instead of cloning the whole list.
 - **Conditional steps** — If/Otherwise can wrap across lines and include spaces; the guard field accepts returns (collapsed to a single phrase when matching).

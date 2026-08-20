@@ -14,7 +14,7 @@ const bodySchema = z.object({
   role: z.enum(["viewer", "member", "admin"]),
 });
 
-export function hashInviteToken(raw: string) {
+function hashInviteToken(raw: string) {
   return createHash("sha256").update(raw).digest("hex");
 }
 
