@@ -1263,50 +1263,23 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
             <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
               Test cases
             </span>
-            <div className="flex gap-2">
-              {canEdit ? (
-                <>
-                  <button
-                    type="button"
-                    className="text-[11px] text-zinc-400 hover:text-zinc-200"
-                    onClick={() => {
-                      setDraft(emptyPrompt("/"));
-                      setSourceEnglish("");
-                      setSelection({ kind: "new-case" });
-                      setTab("case");
-                      setRun(null);
-                    }}
-                  >
-                    Add case
-                  </button>
-                  <button
-                    type="button"
-                    className="text-[11px] text-zinc-400 hover:text-zinc-200"
-                    onClick={() => fileRef.current?.click()}
-                  >
-                    Upload CSV
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-                    onClick={() => void importSampleCsv()}
-                  >
-                    Sample
-                  </button>
-                  {product && product.cases.length > 0 ? (
-                    <button
-                      type="button"
-                      disabled={busy || running || batchLive}
-                      className="text-[11px] text-zinc-500 hover:text-red-300 disabled:opacity-40"
-                      onClick={() => void deleteAllCases()}
-                    >
-                      Delete all
-                    </button>
-                  ) : null}
-                </>
-              ) : null}
-            </div>
+            {canEdit ? (
+              <CaseExplorerActions
+                canDeleteAll={Boolean(product && product.cases.length > 0)}
+                deleteDisabled={busy || running || batchLive}
+                sampleDisabled={busy}
+                onAdd={() => {
+                  setDraft(emptyPrompt("/"));
+                  setSourceEnglish("");
+                  setSelection({ kind: "new-case" });
+                  setTab("case");
+                  setRun(null);
+                }}
+                onUpload={() => fileRef.current?.click()}
+                onSample={() => void importSampleCsv()}
+                onDeleteAll={() => void deleteAllCases()}
+              />
+            ) : null}
           </div>
           <input
             ref={fileRef}
@@ -1723,6 +1696,106 @@ function DuplicateIcon() {
       <rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.25" />
       <path d="M10.75 5.25V3.75A1.25 1.25 0 0 0 9.5 2.5H3.75A1.25 1.25 0 0 0 2.5 3.75V9.5a1.25 1.25 0 0 0 1.25 1.25h1.5" />
     </svg>
+  );
+}
+
+const explorerActionClass =
+  "block w-full px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-zinc-900 hover:text-zinc-100 disabled:cursor-not-allowed disabled:opacity-40";
+
+function CaseExplorerActions({
+  canDeleteAll,
+  deleteDisabled,
+  sampleDisabled,
+  onAdd,
+  onUpload,
+  onSample,
+  onDeleteAll,
+}: {
+  canDeleteAll: boolean;
+  deleteDisabled: boolean;
+  sampleDisabled: boolean;
+  onAdd: () => void;
+  onUpload: () => void;
+  onSample: () => void;
+  onDeleteAll: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    function onPointer(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  function pick(action: () => void) {
+    setOpen(false);
+    action();
+  }
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="Case actions"
+        onClick={() => setOpen((value) => !value)}
+        className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-100"
+      >
+        Actions
+        <span className="ml-1 text-zinc-600">▾</span>
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          className="absolute right-0 z-20 mt-1 w-40 rounded-md border border-zinc-800 bg-zinc-950 py-1 shadow-lg"
+        >
+          <button type="button" role="menuitem" className={explorerActionClass} onClick={() => pick(onAdd)}>
+            Add case
+          </button>
+          <button type="button" role="menuitem" className={explorerActionClass} onClick={() => pick(onUpload)}>
+            Upload CSV
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            disabled={sampleDisabled}
+            className={explorerActionClass}
+            onClick={() => pick(onSample)}
+          >
+            Sample
+          </button>
+          {canDeleteAll ? (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={deleteDisabled}
+              className={`${explorerActionClass} text-zinc-500 hover:text-red-300`}
+              onClick={() => pick(onDeleteAll)}
+            >
+              Delete all
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

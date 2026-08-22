@@ -6,6 +6,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **Test cases header** — Add case, Upload CSV, Sample, and Delete all sit in an **Actions** menu instead of a row of links.
+
 - **Local ports** — the control plane is `3201`; MinIO is `9031` (API) and `9032` (console) so they clash less with other local software.
 - **Target kind** — **as** is a searchable combobox (inputs, headings, landmarks, parent/child relatives), not a short dropdown.
 - **Run errors** — failures live only in the Errors drawer, not above the browser frame.
