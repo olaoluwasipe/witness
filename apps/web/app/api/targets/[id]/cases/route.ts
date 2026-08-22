@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
 import {
-  parseCaseIngest,
+  parseCaseIngestRecords,
   parseUploadedCase,
   type CasePrompt,
 } from "@witnessai/schema";
@@ -13,6 +13,8 @@ import { revealPromptSecrets, revealSpecSecrets } from "@witnessai/schema/at-res
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+type CaseWrite = { prompt: CasePrompt; sourceEnglish?: string; externalId?: string };
 
 export async function POST(
   request: Request,
@@ -29,33 +31,60 @@ export async function POST(
     if (skipExisting) {
       const existing = await prisma.case.findMany({
         where: { targetId: target.id },
-        select: { title: true },
+        select: { title: true, externalId: true },
       });
       const titles = new Set(existing.map((item) => item.title.toLowerCase()));
-      writes = writes.filter((write) => !titles.has(write.prompt.what.title.toLowerCase()));
+      const externalIds = new Set(
+        existing.map((item) => item.externalId).filter((value): value is string => Boolean(value)),
+      );
+      writes = writes.filter((write) => {
+        if (write.externalId && externalIds.has(write.externalId)) {
+          return false;
+        }
+        return !titles.has(write.prompt.what.title.toLowerCase());
+      });
     }
 
     if (writes.length === 0) {
       return NextResponse.json({ count: 0, ids: [] });
     }
 
-    const created = await prisma.$transaction(
-      writes.map((write) => {
+    const saved = await prisma.$transaction(async (tx) => {
+      const rows = [];
+      for (const write of writes) {
         const fields = persistCaseFields(write.prompt, {
           incomingSourceEnglish: write.sourceEnglish,
         });
-        return prisma.case.create({
-          data: {
-            workspaceId: target.workspaceId,
-            targetId: target.id,
-            ...fields,
-          },
-        });
-      }),
-    );
+        if (write.externalId) {
+          const existing = await tx.case.findFirst({
+            where: { targetId: target.id, externalId: write.externalId },
+          });
+          if (existing) {
+            rows.push(
+              await tx.case.update({
+                where: { id: existing.id },
+                data: fields,
+              }),
+            );
+            continue;
+          }
+        }
+        rows.push(
+          await tx.case.create({
+            data: {
+              workspaceId: target.workspaceId,
+              targetId: target.id,
+              externalId: write.externalId,
+              ...fields,
+            },
+          }),
+        );
+      }
+      return rows;
+    });
 
-    if (created.length === 1) {
-      const only = created[0];
+    if (saved.length === 1) {
+      const only = saved[0];
       if (!only) {
         throw new Error("Could not save the test case");
       }
@@ -69,9 +98,9 @@ export async function POST(
     }
 
     return NextResponse.json({
-      count: created.length,
-      ids: created.map((item) => item.id),
-      created: created.map((item) => ({
+      count: saved.length,
+      ids: saved.map((item) => item.id),
+      created: saved.map((item) => ({
         ...item,
         prompt: revealPromptSecrets(item.prompt, true),
         spec: revealSpecSecrets(item.spec, true),
@@ -91,10 +120,10 @@ export async function POST(
 async function readCaseWrites(
   request: Request,
   contentType: string,
-): Promise<{ writes: Array<{ prompt: CasePrompt; sourceEnglish?: string }>; skipExisting: boolean }> {
+): Promise<{ writes: CaseWrite[]; skipExisting: boolean }> {
   if (contentType.includes("text/csv")) {
     return {
-      writes: parseCaseIngest(await request.text()).map((prompt) => ({ prompt })),
+      writes: parseCaseIngestRecords(await request.text()),
       skipExisting: false,
     };
   }
@@ -112,7 +141,7 @@ async function readCaseWrites(
 
   try {
     return {
-      writes: parseCaseIngest(json).map((prompt) => ({ prompt })),
+      writes: parseCaseIngestRecords(json),
       skipExisting,
     };
   } catch (ingestError) {

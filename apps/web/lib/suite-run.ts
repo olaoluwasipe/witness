@@ -2,7 +2,10 @@ import { createHash } from "crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@witnessai/db";
 import {
+  caseExternalId,
   casePromptSchema,
+  isCsvUpload,
+  parseCaseCsvRecords,
   rollupSuiteStatus,
   type CasePrompt,
 } from "@witnessai/schema";
@@ -13,7 +16,13 @@ import { z } from "zod";
 export const suiteRunCaseItemSchema = z
   .object({
     id: z.string().min(1).optional(),
-    externalId: z.string().trim().min(1).max(200).optional(),
+    externalId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .transform((value) => caseExternalId(value))
+      .optional(),
     prompt: casePromptSchema.optional(),
     sourceEnglish: z.string().optional(),
   })
@@ -31,6 +40,89 @@ export type SuiteRunCaseItem = z.infer<typeof suiteRunCaseItemSchema>;
 
 export function hashSuiteRunRequest(body: SuiteRunBody) {
   return createHash("sha256").update(JSON.stringify(body)).digest("hex");
+}
+
+function optionalUrl(value: string | null | undefined) {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return z.string().url().parse(trimmed);
+}
+
+function csvToSuiteBody(csv: string, baseUrl?: string): SuiteRunBody {
+  const records = parseCaseCsvRecords(csv);
+  if (records.length > 100) {
+    throw new Error("At most 100 cases per suite run");
+  }
+  return suiteRunBodySchema.parse({
+    cases: records.map((record) => ({
+      externalId: record.externalId,
+      prompt: record.prompt,
+    })),
+    ...(baseUrl ? { baseUrl } : {}),
+  });
+}
+
+async function readFormCsv(form: FormData) {
+  const entry = form.get("csv") ?? form.get("file") ?? form.get("cases");
+  if (typeof entry === "string" && entry.trim()) {
+    return entry;
+  }
+  if (entry && typeof entry === "object" && "text" in entry && typeof entry.text === "function") {
+    const text = await entry.text();
+    if (text.trim()) {
+      return text;
+    }
+  }
+  throw new Error("Upload a CSV file (field csv, file, or cases)");
+}
+
+export async function readSuiteRunBody(request: Request): Promise<SuiteRunBody> {
+  const contentType = request.headers.get("content-type") ?? "";
+  const url = new URL(request.url);
+  const queryBaseUrl = optionalUrl(url.searchParams.get("baseUrl"));
+  const headerBaseUrl = optionalUrl(request.headers.get("x-witness-base-url"));
+
+  if (contentType.includes("multipart/form-data")) {
+    const form = await request.formData();
+    const formBaseUrl = optionalUrl(typeof form.get("baseUrl") === "string" ? String(form.get("baseUrl")) : undefined);
+    return csvToSuiteBody(await readFormCsv(form), formBaseUrl ?? queryBaseUrl ?? headerBaseUrl);
+  }
+
+  const raw = await request.text();
+  const sniffedBaseUrl = queryBaseUrl ?? headerBaseUrl;
+  if (
+    contentType.includes("text/csv") ||
+    contentType.includes("tab-separated") ||
+    isCsvUpload("", contentType, raw)
+  ) {
+    return csvToSuiteBody(raw, sniffedBaseUrl);
+  }
+
+  let json: unknown;
+  try {
+    json = JSON.parse(raw) as unknown;
+  } catch {
+    if (isCsvUpload("", contentType, raw)) {
+      return csvToSuiteBody(raw, sniffedBaseUrl);
+    }
+    throw new Error("Send JSON cases or a CSV of test cases");
+  }
+
+  if (json && typeof json === "object" && !Array.isArray(json)) {
+    const record = json as { csv?: unknown; baseUrl?: unknown; cases?: unknown };
+    const jsonBaseUrl = optionalUrl(typeof record.baseUrl === "string" ? record.baseUrl : undefined);
+    if (typeof record.csv === "string") {
+      return csvToSuiteBody(record.csv, jsonBaseUrl ?? sniffedBaseUrl);
+    }
+    return suiteRunBodySchema.parse({
+      cases: record.cases,
+      baseUrl: jsonBaseUrl ?? sniffedBaseUrl,
+    });
+  }
+
+  throw new Error("Send JSON cases or a CSV of test cases");
 }
 
 export function readIdempotencyKey(request: Request) {
@@ -84,6 +176,19 @@ export async function upsertSuiteCase(
   if (existing) {
     const updated = await applyCaseWrite(existing, item);
     return { testCase: updated, created: false };
+  }
+
+  if (item.prompt && item.externalId) {
+    const named = await prisma.case.findMany({
+      where: {
+        targetId: target.id,
+        externalId: null,
+        title: { equals: item.prompt.what.title, mode: "insensitive" },
+      },
+    });
+    if (named.length === 1 && named[0]) {
+      return { testCase: await applyCaseWrite(named[0], item), created: false };
+    }
   }
 
   const prompt = await promptForCreate(item);

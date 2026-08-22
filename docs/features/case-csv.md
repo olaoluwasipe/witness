@@ -2,9 +2,9 @@
 
 ## What it does
 
-Upload a CSV or TSV of cases. Each row becomes a What/When/Where prompt you can edit in the form. Comma vs tab is detected from the header (more tabs than commas → TSV). Extra columns are ignored. Optional `severity` (`blocker`, `high`, `medium`), `category` (free text; suggestions: `escalation`, `scope`, `tenant`, `ui-parity`, `audit`), and `folder` (`RBAC`, `UI responses`; aliases `suite`, `group`) show on the case form and explorer.
+Upload a CSV or TSV of cases. Each row becomes a What/When/Where prompt you can edit in the form. Comma vs tab is detected from the header (more tabs than commas → TSV). Extra columns are ignored. Optional `externalId` (`slug`, `key`, `id`) is the stable id for CI upserts; if omitted, Witness slugs `title`. Optional `severity` (`blocker`, `high`, `medium`), `category` (free text; suggestions: `escalation`, `scope`, `tenant`, `ui-parity`, `audit`), and `folder` (`RBAC`, `UI responses`; aliases `suite`, `group`) show on the case form and explorer.
 
-The form and CSV write the same `CasePrompt`. Anything you import can be added, edited, or removed in the case form without going back to the spreadsheet.
+The form and CSV write the same `CasePrompt`. Re-uploading a row with the same `externalId` updates that case instead of creating a copy. The same file can be posted to `POST /api/targets/:id/suite-runs` on any Witness host (see [suite-runs](suite-runs.md)).
 
 Steps use `|` or newlines. Verbs: `navigate`, `click`, `choose`, `set`, `submit`, `wait`, `assert`. If blocks: `If … | Yes: … | No: …`. File upload: `set Invoice as file = invoice.pdf`. Expects: phrases, `field Name = value`, `url /path`, `status 403 /api/admin`, `count 0 Contacts`, `no_js_errors`.
 
@@ -28,4 +28,5 @@ Prefer comma in committed samples. TSV with a `title` header works the same.
 
 ## Known gaps
 
+- Duplicate `externalId` values in one file are rejected.
 - Fixtures are labels only (you seed the app). WitnessAI does not POST seed hooks.

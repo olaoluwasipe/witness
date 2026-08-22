@@ -10,6 +10,12 @@ import {
 import { parseStepLines } from "./case-english";
 
 const HEADER_ALIASES: Record<string, keyof CsvCaseRow> = {
+  externalid: "externalId",
+  external_id: "externalId",
+  slug: "externalId",
+  key: "externalId",
+  case_id: "externalId",
+  id: "externalId",
   title: "title",
   name: "title",
   case: "title",
@@ -40,6 +46,7 @@ const HEADER_ALIASES: Record<string, keyof CsvCaseRow> = {
 };
 
 type CsvCaseRow = {
+  externalId: string;
   title: string;
   route: string;
   persona: string;
@@ -52,13 +59,18 @@ type CsvCaseRow = {
   folder: string;
 };
 
+export type CaseCsvRecord = {
+  prompt: CasePrompt;
+  externalId: string;
+};
+
 export const SAMPLE_CASES_CSV = [
-  "title,route,persona,timing,fixtures,steps,expects,severity,category,folder",
-  "hello,/fixtures/hello.html,anonymous visitor,,,navigate /fixtures/hello.html | click Say hello,Hello from WitnessAI,,,",
-  'Sign in as owner,/login,owner,business hours,seeded owner account,"navigate /login | set Email = owner@example.com | set Password = secret | submit Sign in",Dashboard,high,scope,RBAC',
-  'Sales cannot open admin,/admin,sales,,seeded sales account,"navigate /admin","status 403 /api/admin | Access denied",high,scope,RBAC',
-  'Dismiss cookie banner,/dashboard,anonymous visitor,,,"navigate /dashboard | If Accept cookies | Yes: click Accept cookies | No: click Continue",url /dashboard,medium,ui-parity,UI responses',
-  'Attach invoice,/invoices,owner,,seeded owner account,"navigate /invoices | click Upload | set Invoice as file = invoice.pdf | submit Save",Invoice uploaded,medium,audit,Files',
+  "externalId,title,route,persona,timing,fixtures,steps,expects,severity,category,folder",
+  "hello,hello,/fixtures/hello.html,anonymous visitor,,,navigate /fixtures/hello.html | click Say hello,Hello from WitnessAI,,,",
+  'login-owner,Sign in as owner,/login,owner,business hours,seeded owner account,"navigate /login | set Email = owner@example.com | set Password = secret | submit Sign in",Dashboard,high,scope,RBAC',
+  'sales-cannot-open-admin,Sales cannot open admin,/admin,sales,,seeded sales account,"navigate /admin","status 403 /api/admin | Access denied",high,scope,RBAC',
+  'dismiss-cookie-banner,Dismiss cookie banner,/dashboard,anonymous visitor,,,"navigate /dashboard | If Accept cookies | Yes: click Accept cookies | No: click Continue",url /dashboard,medium,ui-parity,UI responses',
+  'attach-invoice,Attach invoice,/invoices,owner,,seeded owner account,"navigate /invoices | click Upload | set Invoice as file = invoice.pdf | submit Save",Invoice uploaded,medium,audit,Files',
 ].join("\n");
 
 export function parseCsv(text: string, delimiter = detectDelimiter(text)): string[][] {
@@ -157,35 +169,73 @@ export function detectDelimiter(text: string): "," | "\t" {
 }
 
 export function parseCaseIngest(input: unknown): CasePrompt[] {
+  return parseCaseIngestRecords(input).map((record) => record.prompt);
+}
+
+export function parseCaseIngestRecords(input: unknown): CaseCsvRecord[] {
   if (typeof input === "string") {
-    return parseCaseCsv(input);
+    return parseCaseCsvRecords(input);
   }
   if (Array.isArray(input)) {
-    return input.map((item, index) => {
-      const parsed = casePromptSchema.safeParse(item);
-      if (!parsed.success) {
-        throw new Error(`Case ${index + 1} is not a valid What/When/Where prompt`);
-      }
-      return parsed.data;
-    });
+    return input.map((item, index) => ingestPrompt(item, index));
   }
   if (input && typeof input === "object") {
     const record = input as Record<string, unknown>;
     if (typeof record.csv === "string") {
-      return parseCaseCsv(record.csv);
+      return parseCaseCsvRecords(record.csv);
     }
     if (Array.isArray(record.cases)) {
-      return parseCaseIngest(record.cases);
+      return parseCaseIngestRecords(record.cases);
     }
   }
   const single = casePromptSchema.safeParse(input);
   if (single.success) {
-    return [single.data];
+    return [{ prompt: single.data, externalId: caseExternalId(single.data.what.title) }];
   }
   throw new Error("Upload a CSV of test cases, or a What/When/Where JSON file");
 }
 
+function ingestPrompt(item: unknown, index: number): CaseCsvRecord {
+  if (item && typeof item === "object" && !Array.isArray(item)) {
+    const record = item as Record<string, unknown>;
+    const parsed = casePromptSchema.safeParse(record.prompt ?? item);
+    if (parsed.success) {
+      const rawId =
+        typeof record.externalId === "string"
+          ? record.externalId
+          : typeof record.id === "string"
+            ? record.id
+            : parsed.data.what.title;
+      return { prompt: parsed.data, externalId: caseExternalId(rawId) };
+    }
+  }
+  const parsed = casePromptSchema.safeParse(item);
+  if (!parsed.success) {
+    throw new Error(`Case ${index + 1} is not a valid What/When/Where prompt`);
+  }
+  return { prompt: parsed.data, externalId: caseExternalId(parsed.data.what.title) };
+}
+
 export function parseCaseCsv(text: string): CasePrompt[] {
+  return parseCaseCsvRecords(text).map((record) => record.prompt);
+}
+
+export function caseExternalId(value: string) {
+  const slug = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!slug) {
+    throw new Error("externalId is required");
+  }
+  if (slug.length > 200) {
+    throw new Error("externalId is too long");
+  }
+  return slug;
+}
+
+export function parseCaseCsvRecords(text: string): CaseCsvRecord[] {
   const table = parseCsv(text);
   if (table.length < 2) {
     throw new Error("CSV needs a header row and at least one test case");
@@ -207,12 +257,14 @@ export function parseCaseCsv(text: string): CasePrompt[] {
     throw new Error("CSV needs a title column");
   }
 
-  const prompts: CasePrompt[] = [];
+  const records: CaseCsvRecord[] = [];
+  const seen = new Map<string, number>();
   const errors: string[] = [];
 
   table.slice(1).forEach((cells, index) => {
     const line = index + 2;
     const row: CsvCaseRow = {
+      externalId: "",
       title: "",
       route: "",
       persona: "",
@@ -232,7 +284,14 @@ export function parseCaseCsv(text: string): CasePrompt[] {
     });
 
     try {
-      prompts.push(rowToPrompt(row));
+      const prompt = rowToPrompt(row);
+      const externalId = caseExternalId(row.externalId || prompt.what.title);
+      const previous = seen.get(externalId);
+      if (previous) {
+        throw new Error(`duplicate externalId "${externalId}" (also row ${previous})`);
+      }
+      seen.set(externalId, line);
+      records.push({ prompt, externalId });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Invalid row";
       errors.push(`Row ${line}: ${message}`);
@@ -242,10 +301,10 @@ export function parseCaseCsv(text: string): CasePrompt[] {
   if (errors.length > 0) {
     throw new Error(errors.join("\n"));
   }
-  if (prompts.length === 0) {
+  if (records.length === 0) {
     throw new Error("CSV did not contain any test cases");
   }
-  return prompts;
+  return records;
 }
 
 function rowToPrompt(row: CsvCaseRow): CasePrompt {

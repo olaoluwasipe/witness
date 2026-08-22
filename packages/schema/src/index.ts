@@ -43,9 +43,13 @@ export {
   SAMPLE_CASES_CSV,
   isCsvUpload,
   parseCaseCsv,
+  parseCaseCsvRecords,
   parseCaseIngest,
+  parseCaseIngestRecords,
   parseCsv,
   detectDelimiter,
+  caseExternalId,
+  type CaseCsvRecord,
 } from "./case-csv";
 export {
   parseStructuredEnglish,

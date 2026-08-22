@@ -11,8 +11,8 @@ import {
   isParseUnavailable,
   loadSuiteRun,
   readIdempotencyKey,
+  readSuiteRunBody,
   serializeSuiteRun,
-  suiteRunBodySchema,
   upsertSuiteCase,
 } from "@/lib/suite-run";
 
@@ -42,7 +42,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   let requestHash = "";
 
   try {
-    const body = suiteRunBodySchema.parse(await request.json());
+    const body = await readSuiteRunBody(request);
     const access = await requireTarget(targetId, "member");
     workspaceId = access.workspace.id;
     idempotencyKey = readIdempotencyKey(request);

@@ -63,14 +63,14 @@ Artifacts land in MinIO (`http://localhost:9032`, user `witness` / `witnesssecre
 After Pest/Jest, and once the app under test is reachable, post cases and poll. With `DEV_AUTH_BYPASS=1` you can omit the Bearer token. With Clerk on, create a token on Members.
 
 ```bash
-curl -sS -X POST "http://localhost:3201/api/targets/PRODUCT_ID/suite-runs" \
-  -H "Content-Type: application/json" \
+curl -sS -X POST "http://localhost:3201/api/targets/PRODUCT_ID/suite-runs?baseUrl=http://localhost:8000" \
+  -H "Content-Type: text/csv" \
   -H "Idempotency-Key: $(uuidgen)" \
   -H "Authorization: Bearer wit_…" \
-  -d '{"baseUrl":"http://localhost:8000","cases":[{"externalId":"login-owner"}]}'
+  --data-binary @witness-cases.csv
 ```
 
-`GET /api/suite-runs/{id}` until `status` is terminal. See [suite-runs](docs/features/suite-runs.md) and [api-tokens](docs/features/api-tokens.md).
+JSON `{ "cases": [{ "externalId": "login-owner" }] }` still works for cases already on the product. See [suite-runs](docs/features/suite-runs.md) and [api-tokens](docs/features/api-tokens.md).
 
 ## Adding a real target later
 
