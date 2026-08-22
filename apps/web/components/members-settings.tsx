@@ -145,7 +145,11 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(`/api/workspace/tokens/${id}`, { method: "DELETE" });
+      const response = await fetch("/api/workspace/tokens", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id }),
+      });
       const data = (await response.json()) as { error?: string };
       if (!response.ok) {
         throw new Error(data.error ?? "Could not revoke token");

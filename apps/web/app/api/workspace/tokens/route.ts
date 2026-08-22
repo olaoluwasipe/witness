@@ -12,6 +12,10 @@ const createSchema = z.object({
   name: z.string().trim().min(1, "Name the token").max(80),
 });
 
+const revokeSchema = z.object({
+  id: z.string().min(1),
+});
+
 function serializeToken(token: {
   id: string;
   name: string;
@@ -68,5 +72,28 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: error.issues[0]?.message ?? "Name the token" }, { status: 400 });
     }
     return NextResponse.json({ error: "Could not create token" }, { status: 400 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const access = await requireAccess({ minRole: "admin" });
+    const body = revokeSchema.parse(await request.json());
+    const deleted = await prisma.apiToken.deleteMany({
+      where: { id: body.id, workspaceId: access.workspace.id },
+    });
+    if (deleted.count === 0) {
+      return NextResponse.json({ error: "Token not found" }, { status: 404 });
+    }
+    return NextResponse.json({ id: body.id, deleted: true });
+  } catch (error) {
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
+    if (error instanceof ZodError) {
+      return NextResponse.json({ error: error.issues[0]?.message ?? "Choose a token" }, { status: 400 });
+    }
+    return NextResponse.json({ error: "Could not revoke token" }, { status: 400 });
   }
 }

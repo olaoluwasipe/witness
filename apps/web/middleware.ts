@@ -6,7 +6,7 @@ const isPublic = createRouteMatcher([
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/invite(.*)",
-  "/api/invites(.*)",
+  "/api(.*)",
   "/fixtures(.*)",
 ]);
 

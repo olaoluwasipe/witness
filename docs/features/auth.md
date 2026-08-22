@@ -14,7 +14,7 @@ Every tester. Viewers can still open products and runs; they cannot save credent
 2. To use Clerk, set `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`, set `DEV_AUTH_BYPASS=0`, and visit `/sign-in` or `/sign-up`.
 3. The header User button signs out to `/sign-in`.
 
-Public routes: Clerk pages, `/invite/*`, `/api/invites/*`, and `/fixtures/*` (the worker loads the hello page from here). `Authorization: Bearer` skips Clerk so API tokens can reach route handlers.
+Public routes: Clerk pages, `/invite/*`, `/api/*` (each handler still calls `requireAccess`), and `/fixtures/*` (the worker loads the hello page from here). `Authorization: Bearer` binds the request to the token’s workspace.
 
 ## Checks
 
