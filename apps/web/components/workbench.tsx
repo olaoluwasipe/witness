@@ -849,7 +849,9 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   }
 
   async function deleteCase(testCase: ProductCase) {
-    const confirmed = window.confirm(`Delete “${testCase.title}”? This cannot be undone.`);
+    const confirmed = window.confirm(
+      `Delete “${testCase.title}” and its runs and videos? This cannot be undone.`,
+    );
     if (!confirmed) {
       return;
     }
@@ -872,6 +874,39 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       setTab("case");
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not delete case");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAllCases() {
+    if (!product || product.cases.length === 0) {
+      return;
+    }
+    const count = product.cases.length;
+    const confirmed = window.confirm(
+      `Delete all ${count} test case${count === 1 ? "" : "s"} on this product, plus their runs and videos? This cannot be undone.`,
+    );
+    if (!confirmed) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}/cases`, { method: "DELETE" });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not delete test cases");
+      }
+      await loadProduct();
+      setRun(null);
+      setBatch(null);
+      setSelection({ kind: "new-case" });
+      setDraft(emptyPrompt("/"));
+      setSourceEnglish("");
+      setTab("case");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not delete test cases");
     } finally {
       setBusy(false);
     }
@@ -1259,6 +1294,16 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                   >
                     Sample
                   </button>
+                  {product && product.cases.length > 0 ? (
+                    <button
+                      type="button"
+                      disabled={busy || running || batchLive}
+                      className="text-[11px] text-zinc-500 hover:text-red-300 disabled:opacity-40"
+                      onClick={() => void deleteAllCases()}
+                    >
+                      Delete all
+                    </button>
+                  ) : null}
                 </>
               ) : null}
             </div>

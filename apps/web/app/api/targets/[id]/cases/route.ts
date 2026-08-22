@@ -8,6 +8,7 @@ import {
 import { requireTarget } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
 import { persistCaseFields } from "@/lib/case-secrets";
+import { deleteProductCaseTree } from "@/lib/delete-cases";
 import { readCaseWrite } from "@/lib/case-write";
 import { revealPromptSecrets, revealSpecSecrets } from "@witnessai/schema/at-rest";
 
@@ -113,6 +114,26 @@ export async function POST(
     }
     const message =
       error instanceof Error ? error.message : "Could not save the test case";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const { id: targetId } = await context.params;
+    await requireTarget(targetId, "member");
+    const deleted = await deleteProductCaseTree(targetId);
+    return NextResponse.json({ deleted: true, ...deleted });
+  } catch (error) {
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
+    const message =
+      error instanceof Error ? error.message : "Could not delete the test cases";
     return NextResponse.json({ error: message }, { status: 400 });
   }
 }

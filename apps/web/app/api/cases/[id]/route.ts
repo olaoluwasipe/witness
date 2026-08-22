@@ -5,6 +5,7 @@ import { requireCase } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
 import { persistCaseFields } from "@/lib/case-secrets";
 import { readCaseWrite } from "@/lib/case-write";
+import { deleteCaseTree } from "@/lib/delete-cases";
 import { revealPromptSecrets, revealSpecSecrets } from "@witnessai/schema/at-rest";
 
 export const runtime = "nodejs";
@@ -62,7 +63,7 @@ export async function DELETE(
   try {
     const { id } = await context.params;
     await requireCase(id, "member");
-    await prisma.case.delete({ where: { id } });
+    await deleteCaseTree(id);
     return NextResponse.json({ id, deleted: true });
   } catch (error) {
     const denied = accessResponse(error);
