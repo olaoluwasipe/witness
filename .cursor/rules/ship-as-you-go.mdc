@@ -17,6 +17,17 @@ A slice is complete when the change works and the relevant typecheck (or an expl
 
 Read `.cursor/skills/ship-feature/SKILL.md` for templates and git safety.
 
+## Major UI or architecture
+
+Do not ship these on `main`. Before editing:
+
+1. Create and switch to a new branch (`feat/<short-kebab-name>`).
+2. Commit slices on that branch as usual (changelog and feature docs included).
+3. Do **not** merge into `main` or open a PR unless the user asks.
+4. Tell the user the branch name and wait for them to confirm the merge to `main`.
+
+Major means new screens or navigation, layout/IA overhaul, new packages or services, data-model or API shape changes, or anything hard to revert from `main`. Small bugfixes, copy, and one-file tweaks can stay on the current branch.
+
 ## Do not
 
 - Commit mid-refactor, with failing typecheck, or from a hook

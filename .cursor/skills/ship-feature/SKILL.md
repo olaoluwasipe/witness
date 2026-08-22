@@ -70,3 +70,5 @@ Include: what it does, who uses it, how to try it (route or UI), checks, known g
 ## Git safety
 
 Follow the workspace git protocol: no config changes, no force push to main/master, no `--amend` unless the user asked and HEAD is yours and unpushed. If a hook rejects the commit, fix and create a **new** commit.
+
+For **major UI or architecture** work, create a `feat/<short-kebab-name>` branch first and commit there. Do not merge to `main` until the user confirms. Small bugfixes, copy, and one-file tweaks can stay on the current branch.
