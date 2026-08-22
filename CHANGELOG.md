@@ -20,6 +20,9 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Suite runs** — `POST /api/targets/:id/suite-runs` upserts cases by `externalId` and always enqueues new runs; poll `GET /api/suite-runs/:id` for compact pass/fail and error details.
+- **API tokens** — owners and admins create `wit_…` tokens on Members for CI and git hooks; a token acts as a member.
+- **Worker concurrency** — `WITNESS_WORKER_CONCURRENCY` (and extra worker processes) run jobs in parallel; the same persona on one product still serializes.
 - **Encrypted secrets** — Login passwords and secret set/choose values use AES-GCM when `DATA_ENCRYPTION_KEY` is set; the run log and English hide those values.
 - **Auth** — Clerk sign-up/sign-in with `DEV_AUTH_BYPASS` for local; APIs require a workspace membership.
 - **Workspaces** — switch or create a workspace on the products home; first signup claims Local.

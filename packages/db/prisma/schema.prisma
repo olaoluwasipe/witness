@@ -8,14 +8,16 @@ datasource db {
 }
 
 model User {
-  id          String       @id @default(uuid())
-  clerkUserId String       @unique
-  email       String
-  name        String?
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
-  memberships Membership[]
-  invitesSent Invitation[] @relation("InvitedBy")
+  id           String       @id @default(uuid())
+  clerkUserId  String       @unique
+  email        String
+  name         String?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  memberships  Membership[]
+  invitesSent  Invitation[] @relation("InvitedBy")
+  apiTokens    ApiToken[]
+  suiteRuns    SuiteRun[]
 }
 
 model Workspace {
@@ -28,6 +30,8 @@ model Workspace {
   cases        Case[]
   memberships  Membership[]
   invitations  Invitation[]
+  apiTokens    ApiToken[]
+  suiteRuns    SuiteRun[]
 }
 
 model Membership {
@@ -76,6 +80,7 @@ model Target {
   updatedAt          DateTime  @updatedAt
   cases              Case[]
   runs               Run[]
+  suiteRuns          SuiteRun[]
 }
 
 model Suite {
@@ -88,6 +93,46 @@ model Suite {
   cases       Case[]
 }
 
+model ApiToken {
+  id          String     @id @default(uuid())
+  workspaceId String
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdById String
+  createdBy   User       @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  name        String
+  tokenHash   String     @unique
+  prefix      String
+  lastUsedAt  DateTime?
+  createdAt   DateTime   @default(now())
+  suiteRuns   SuiteRun[]
+
+  @@index([workspaceId])
+}
+
+model SuiteRun {
+  id              String    @id @default(uuid())
+  workspaceId     String
+  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  targetId        String
+  target          Target    @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  idempotencyKey  String?
+  requestHash     String
+  status          String    @default("queued")
+  baseUrlOverride String?
+  createdById     String?
+  createdBy       User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdByTokenId String?
+  createdByToken  ApiToken? @relation(fields: [createdByTokenId], references: [id], onDelete: SetNull)
+  startedAt       DateTime?
+  finishedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  runs            Run[]
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([targetId])
+}
+
 model Case {
   id                String    @id @default(uuid())
   workspaceId       String
@@ -96,6 +141,7 @@ model Case {
   target            Target?   @relation(fields: [targetId], references: [id], onDelete: SetNull)
   suiteId           String?
   suite             Suite?    @relation(fields: [suiteId], references: [id], onDelete: SetNull)
+  externalId        String?
   title             String
   sourceEnglish     String
   prompt            Json      @default("{}")
@@ -106,6 +152,7 @@ model Case {
   updatedAt         DateTime  @updatedAt
   runs              Run[]
 
+  @@unique([targetId, externalId])
   @@index([targetId])
 }
 
@@ -115,6 +162,8 @@ model Run {
   case             Case?      @relation(fields: [caseId], references: [id], onDelete: SetNull)
   targetId         String?
   target           Target?    @relation(fields: [targetId], references: [id], onDelete: SetNull)
+  suiteRunId       String?
+  suiteRun         SuiteRun?  @relation(fields: [suiteRunId], references: [id], onDelete: SetNull)
   status           String     @default("queued")
   failingStepIndex Int?
   problemNote      String?
@@ -122,12 +171,15 @@ model Run {
   networkFailures  Json?
   specSnapshot     Json?
   trace            Json?
+  baseUrlOverride  String?
   startedAt        DateTime?
   finishedAt       DateTime?
   createdAt        DateTime   @default(now())
   updatedAt        DateTime   @updatedAt
   steps            Step[]
   artifacts        Artifact[]
+
+  @@index([suiteRunId])
 }
 
 model Step {

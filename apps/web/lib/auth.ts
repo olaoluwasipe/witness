@@ -1,6 +1,7 @@
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { prisma } from "@witnessai/db";
 import { clerkEnabled, isAuthBypass } from "@/lib/auth-env";
+import { hashApiToken } from "@/lib/api-token";
 import { ensureHelloFixture } from "@/lib/bootstrap";
 
 export { clerkEnabled, isAuthBypass } from "@/lib/auth-env";
@@ -21,6 +22,7 @@ export type Access = {
   user: { id: string; email: string; name: string | null; clerkUserId: string };
   workspace: { id: string; name: string };
   role: Role;
+  apiTokenId?: string;
 };
 
 export class AccessError extends Error {
@@ -54,12 +56,53 @@ export function capabilities(role: Role) {
 
 export async function requireAccess(options: { minRole?: Role } = {}): Promise<Access> {
   const minRole = options.minRole ?? "viewer";
+  const tokenAccess = await accessFromBearer();
+  if (tokenAccess) {
+    if (!roleAtLeast(tokenAccess.role, minRole)) {
+      throw new AccessError(403, "You do not have permission to do that");
+    }
+    return tokenAccess;
+  }
   const user = await upsertCurrentUser();
   const { workspace, role } = await resolveWorkspace(user.id);
   if (!roleAtLeast(role, minRole)) {
     throw new AccessError(403, "You do not have permission to do that");
   }
   return { user, workspace, role };
+}
+
+async function accessFromBearer(): Promise<Access | null> {
+  const authorization = (await headers()).get("authorization");
+  if (!authorization || !authorization.toLowerCase().startsWith("bearer")) {
+    return null;
+  }
+  const match = /^bearer\s+(.+)$/i.exec(authorization.trim());
+  const raw = match?.[1]?.trim();
+  if (!raw) {
+    throw new AccessError(401, "Invalid API token");
+  }
+  const token = await prisma.apiToken.findUnique({
+    where: { tokenHash: hashApiToken(raw) },
+    include: { workspace: true, createdBy: true },
+  });
+  if (!token) {
+    throw new AccessError(401, "Invalid API token");
+  }
+  await prisma.apiToken.update({
+    where: { id: token.id },
+    data: { lastUsedAt: new Date() },
+  });
+  return {
+    user: {
+      id: token.createdBy.id,
+      email: token.createdBy.email,
+      name: token.createdBy.name,
+      clerkUserId: token.createdBy.clerkUserId,
+    },
+    workspace: { id: token.workspace.id, name: token.workspace.name },
+    role: "member",
+    apiTokenId: token.id,
+  };
 }
 
 export async function requireTarget(id: string, minRole: Role = "viewer") {
@@ -97,6 +140,17 @@ export async function requireRun(id: string, minRole: Role = "viewer") {
     throw new AccessError(404, "Run not found");
   }
   return { ...access, run };
+}
+
+export async function requireSuiteRun(id: string, minRole: Role = "viewer") {
+  const access = await requireAccess({ minRole });
+  const suiteRun = await prisma.suiteRun.findFirst({
+    where: { id, workspaceId: access.workspace.id },
+  });
+  if (!suiteRun) {
+    throw new AccessError(404, "Suite run not found");
+  }
+  return { ...access, suiteRun };
 }
 
 export async function listUserWorkspaces(userId: string) {

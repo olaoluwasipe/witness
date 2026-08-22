@@ -5,9 +5,16 @@ import { prisma } from "@witnessai/db";
 import { RUNS_QUEUE, type RunJobData } from "@witnessai/schema";
 import { runSpec } from "./spec-run.js";
 
+function workerConcurrency() {
+  const parsed = Number.parseInt(process.env.WITNESS_WORKER_CONCURRENCY ?? "1", 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
+}
+
 const connection = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379", {
   maxRetriesPerRequest: null,
 });
+
+const concurrency = workerConcurrency();
 
 const worker = new Worker<RunJobData>(
   RUNS_QUEUE,
@@ -17,7 +24,7 @@ const worker = new Worker<RunJobData>(
     }
     await runSpec(job.data.runId);
   },
-  { connection, concurrency: 1 },
+  { connection, concurrency },
 );
 
 worker.on("completed", (job) => {
@@ -38,4 +45,4 @@ async function shutdown() {
 process.on("SIGINT", () => void shutdown());
 process.on("SIGTERM", () => void shutdown());
 
-console.log(`WitnessAI worker listening on queue ${RUNS_QUEUE}`);
+console.log(`WitnessAI worker listening on queue ${RUNS_QUEUE} (concurrency ${concurrency})`);

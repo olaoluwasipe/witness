@@ -9,3 +9,7 @@ export function screencastLatestKey(runId: string) {
 export function runCancelKey(runId: string) {
   return `witness:run:${runId}:cancel`;
 }
+
+export function personaLockKey(targetId: string, persona: string) {
+  return `witness:persona:${targetId}:${persona}`;
+}

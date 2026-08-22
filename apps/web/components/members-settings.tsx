@@ -6,12 +6,16 @@ import { UserMenu } from "@/components/user-menu";
 
 type Member = { userId: string; email: string; name: string | null; role: string };
 type Invite = { id: string; email: string; role: string; expiresAt: string };
+type ApiToken = { id: string; name: string; prefix: string; lastUsedAt: string | null; createdAt: string };
 
 export function MembersSettings({ clerk }: { clerk: boolean }) {
   const [role, setRole] = useState("viewer");
   const [workspaceName, setWorkspaceName] = useState("");
   const [members, setMembers] = useState<Member[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
+  const [tokens, setTokens] = useState<ApiToken[]>([]);
+  const [tokenName, setTokenName] = useState("CI");
+  const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("member");
   const [error, setError] = useState<string | null>(null);
@@ -21,9 +25,10 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
   const canOwn = role === "owner";
 
   async function load() {
-    const [workspaceRes, membersRes] = await Promise.all([
+    const [workspaceRes, membersRes, tokensRes] = await Promise.all([
       fetch("/api/workspace", { cache: "no-store" }),
       fetch("/api/workspace/members", { cache: "no-store" }),
+      fetch("/api/workspace/tokens", { cache: "no-store" }),
     ]);
     if (!workspaceRes.ok || !membersRes.ok) {
       throw new Error("Could not load members");
@@ -34,6 +39,12 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
     setRole(memberData.role);
     setMembers(memberData.members);
     setInvites(memberData.invites);
+    if (tokensRes.ok) {
+      const tokenData = (await tokensRes.json()) as { tokens: ApiToken[] };
+      setTokens(tokenData.tokens);
+    } else {
+      setTokens([]);
+    }
   }
 
   useEffect(() => {
@@ -99,6 +110,49 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
       await load();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not remove member");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createToken() {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    setCreatedToken(null);
+    try {
+      const response = await fetch("/api/workspace/tokens", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: tokenName }),
+      });
+      const data = (await response.json()) as { error?: string; token?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not create token");
+      }
+      setTokenName("CI");
+      setCreatedToken(data.token ?? null);
+      setNotice("Copy the token now. It is not shown again.");
+      await load();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not create token");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revokeToken(id: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/workspace/tokens/${id}`, { method: "DELETE" });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not revoke token");
+      }
+      await load();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not revoke token");
     } finally {
       setBusy(false);
     }
@@ -221,6 +275,65 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
               ))}
             </ul>
           </section>
+          {canInvite ? (
+            <section>
+              <h2 className="text-xs font-semibold tracking-wider text-zinc-500 uppercase">API tokens</h2>
+              <p className="mt-2 text-xs text-zinc-500">
+                For CI and git hooks. A token can run cases as a member. Clerk stays for people.
+              </p>
+              <form
+                className="mt-3 flex flex-wrap items-end gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void createToken();
+                }}
+              >
+                <label className="flex min-w-40 flex-1 flex-col gap-1 text-xs text-zinc-500">
+                  Name
+                  <input
+                    required
+                    value={tokenName}
+                    onChange={(event) => setTokenName(event.target.value)}
+                    className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-900 disabled:opacity-40"
+                >
+                  {busy ? "Creating…" : "Create token"}
+                </button>
+              </form>
+              {createdToken ? (
+                <p className="mt-3 break-all rounded-md border border-emerald-900 bg-emerald-950/40 px-2 py-2 font-mono text-[11px] text-emerald-300">
+                  {createdToken}
+                </p>
+              ) : null}
+              <ul className="mt-3 divide-y divide-zinc-800 border-t border-zinc-800">
+                {tokens.length === 0 ? (
+                  <li className="py-3 text-xs text-zinc-500">No tokens yet.</li>
+                ) : (
+                  tokens.map((token) => (
+                    <li key={token.id} className="flex items-center justify-between gap-3 py-3">
+                      <span>
+                        <span className="block text-sm text-zinc-100">{token.name}</span>
+                        <span className="font-mono text-xs text-zinc-500">{token.prefix}…</span>
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void revokeToken(token.id)}
+                        className="text-[11px] text-zinc-500 hover:text-red-300"
+                      >
+                        Revoke
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </section>
+          ) : null}
           {invites.length > 0 ? (
             <section>
               <h2 className="text-xs font-semibold tracking-wider text-zinc-500 uppercase">Pending</h2>

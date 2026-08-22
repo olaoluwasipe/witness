@@ -10,7 +10,7 @@ Owners and admins invite by email (`admin` / `member` / `viewer`). The accept li
 
 - **viewer** — read products, cases, runs, and video. No Login secret (`loginRecipe` is omitted). No Files write, Run, Save, or CSV.
 - **member** — run/stop/batch, edit cases, CSV, files, named logins.
-- **admin** — plus create products, invite, change roles (cannot grant owner).
+- **admin** — plus create products, invite, API tokens, change roles (cannot grant owner).
 - **owner** — plus delete workspace, transfer/demote. The last owner cannot leave or be demoted.
 
 ## How to try it

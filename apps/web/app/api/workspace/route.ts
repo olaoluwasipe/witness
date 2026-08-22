@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import {
+  AccessError,
   createWorkspaceFor,
   deleteCurrentWorkspace,
   listUserWorkspaces,
@@ -23,6 +24,12 @@ const switchSchema = z.object({
 export async function GET() {
   try {
     const access = await requireAccess({ minRole: "viewer" });
+    if (access.apiTokenId) {
+      return NextResponse.json({
+        workspace: { id: access.workspace.id, name: access.workspace.name, role: access.role },
+        workspaces: [{ id: access.workspace.id, name: access.workspace.name, role: access.role }],
+      });
+    }
     const workspaces = await listUserWorkspaces(access.user.id);
     return NextResponse.json({
       workspace: { id: access.workspace.id, name: access.workspace.name, role: access.role },
@@ -36,6 +43,9 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const access = await requireAccess({ minRole: "viewer" });
+    if (access.apiTokenId) {
+      throw new AccessError(403, "API tokens are bound to one workspace");
+    }
     const body = createSchema.parse(await request.json());
     const workspace = await createWorkspaceFor(access.user.id, body.name);
     return NextResponse.json({
@@ -56,6 +66,9 @@ export async function POST(request: Request) {
 export async function PUT(request: Request) {
   try {
     const access = await requireAccess({ minRole: "viewer" });
+    if (access.apiTokenId) {
+      throw new AccessError(403, "API tokens are bound to one workspace");
+    }
     const body = switchSchema.parse(await request.json());
     const workspace = await switchWorkspace(access.user.id, body.id);
     return NextResponse.json({ workspace: { id: workspace.id, name: workspace.name } });

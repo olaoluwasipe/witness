@@ -10,8 +10,12 @@ const isPublic = createRouteMatcher([
   "/fixtures(.*)",
 ]);
 
+function hasBearer(request: NextRequest) {
+  return request.headers.get("authorization")?.toLowerCase().startsWith("bearer ") ?? false;
+}
+
 export default function middleware(request: NextRequest, event: NextFetchEvent) {
-  if (isAuthBypass()) {
+  if (isAuthBypass() || hasBearer(request)) {
     return NextResponse.next();
   }
   return clerkMiddleware(async (auth, req) => {

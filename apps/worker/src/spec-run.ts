@@ -31,11 +31,13 @@ import {
   sessionLooksStale,
 } from "./auth/recipes.js";
 import { createCancelWatch, RunCancelledError } from "./cancel.js";
+import { acquirePersonaLock } from "./persona-lock.js";
 import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
 import { clickLocator, fillLocator, installPointer, movePointerTo } from "./pointer.js";
 import { startScreencast } from "./screencast.js";
 import { downloadToFile, isMissingObject, productFileKey, uploadFile, uploadJson } from "./s3.js";
 import { resolveTargetUrl } from "./urls.js";
+import { syncSuiteRunStatus } from "./suite-run.js";
 
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 const STEP_DWELL_MS = 1_100;
@@ -96,6 +98,7 @@ export async function runSpec(runId: string) {
       where: { id: runId },
       data: { status: "cancelled", finishedAt: new Date(), problemNote: "Stopped" },
     });
+    await syncSuiteRunStatus(record.suiteRunId);
     await cancel.close();
     return;
   }
@@ -112,6 +115,7 @@ export async function runSpec(runId: string) {
         data: { status: "cancelled", finishedAt: new Date(), problemNote: "Stopped" },
       });
     }
+    await syncSuiteRunStatus(record.suiteRunId);
     await cancel.close();
     return;
   }
@@ -131,6 +135,7 @@ export async function runSpec(runId: string) {
   let closed = false;
   let stopScreencast: () => Promise<void> = async () => undefined;
   let cancelTimer: ReturnType<typeof setInterval> | undefined;
+  let personaLock: { release: () => Promise<void> } | null = null;
 
   const closeBrowser = async () => {
     if (closed) {
@@ -159,6 +164,11 @@ export async function runSpec(runId: string) {
     const recipe = resolved?.recipe ?? null;
     const personaName = resolved?.name ?? "default";
     const shouldLogin = Boolean(recipe && target.id && shouldUseSavedLogin(spec.setup));
+    const shouldLock = Boolean(
+      target.id && shouldUseSavedLogin(spec.setup) && !isAnonymousPersona(spec.setup?.persona),
+    );
+    personaLock =
+      shouldLock && target.id ? await acquirePersonaLock(target.id, personaName, cancel) : null;
     const storedState = shouldLogin ? await loadStorageState(recipe) : undefined;
     let signedInWithCredentials = false;
 
@@ -531,6 +541,8 @@ export async function runSpec(runId: string) {
     });
     throw error;
   } finally {
+    await personaLock?.release().catch(() => undefined);
+    await syncSuiteRunStatus(record.suiteRunId).catch(() => undefined);
     await cancel.close().catch(() => undefined);
     await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -538,6 +550,7 @@ export async function runSpec(runId: string) {
 
 function loadSpecAndTarget(record: {
   specSnapshot: unknown;
+  baseUrlOverride?: string | null;
   case: {
     spec: unknown;
     target: {
@@ -567,7 +580,10 @@ function loadSpecAndTarget(record: {
   const spec = openSpecSecrets(sealedSpec);
   const row = record.case?.target ?? record.target;
   const baseUrl =
-    row?.baseUrl ?? process.env.WEB_URL ?? "http://localhost:3201";
+    record.baseUrlOverride?.trim() ||
+    row?.baseUrl ||
+    process.env.WEB_URL ||
+    "http://localhost:3201";
 
   return {
     spec,

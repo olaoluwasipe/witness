@@ -63,11 +63,12 @@ export {
 export {
   runStatusSchema,
   artifactKindSchema,
+  rollupSuiteStatus,
   type RunStatus,
   type ArtifactKind,
 } from "./run";
 export { RUNS_QUEUE, type RunJobData, type RunJobKind } from "./queue";
-export { screencastChannel, screencastLatestKey, runCancelKey } from "./screencast";
+export { screencastChannel, screencastLatestKey, runCancelKey, personaLockKey } from "./screencast";
 export {
   isAnonymousPersona,
   shouldUseSavedLogin,

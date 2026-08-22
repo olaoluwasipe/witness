@@ -55,7 +55,22 @@ Artifacts land in MinIO (`http://localhost:9032`, user `witness` / `witnesssecre
 | `RESEND_API_KEY` / `MAIL_FROM` | Resend |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `MAIL_FROM` | SMTP |
 | `DATA_ENCRYPTION_KEY` | Optional 32-byte hex; encrypts Login passwords and secret step values at rest. Web and worker must match. |
+| `WITNESS_WORKER_CONCURRENCY` | Playwright jobs per worker process (default `1`). Extra `pnpm --filter worker start` processes share the same Redis queue. |
 | `AI_PROVIDER` / `AI_BASE_URL` / `AI_API_KEY` | Unused until CaseSpec parsing |
+
+## Suite runs (CI / local hook)
+
+After Pest/Jest, and once the app under test is reachable, post cases and poll. With `DEV_AUTH_BYPASS=1` you can omit the Bearer token. With Clerk on, create a token on Members.
+
+```bash
+curl -sS -X POST "http://localhost:3201/api/targets/PRODUCT_ID/suite-runs" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Authorization: Bearer wit_…" \
+  -d '{"baseUrl":"http://localhost:8000","cases":[{"externalId":"login-owner"}]}'
+```
+
+`GET /api/suite-runs/{id}` until `status` is terminal. See [suite-runs](docs/features/suite-runs.md) and [api-tokens](docs/features/api-tokens.md).
 
 ## Adding a real target later
 
