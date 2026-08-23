@@ -23,6 +23,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Placeholder kind** — steps can set **as** to `placeholder` to match a field by its placeholder text.
 - **Delete cases** — Delete (one case) and Delete all remove cases, their runs, and videos; Login and Files stay.
 - **Suite-run CSV** — `POST /api/targets/:id/suite-runs` accepts a CSV (file, `text/csv`, or JSON `{ csv }`); rows upsert by `externalId` and always enqueue new runs.
 - **Suite runs** — `POST /api/targets/:id/suite-runs` upserts cases by `externalId` and always enqueues new runs; poll `GET /api/suite-runs/:id` for compact pass/fail and error details.

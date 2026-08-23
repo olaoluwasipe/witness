@@ -22,6 +22,13 @@ export const TARGET_KIND_DEFS = [
   { id: "any", label: "Any", group: "common", aliases: [] },
   { id: "text", label: "Visible text", group: "common", aliases: [] },
   {
+    id: "placeholder",
+    label: "Placeholder",
+    group: "common",
+    aliases: ["ph"],
+    placeholder: true,
+  },
+  {
     id: "button",
     label: "Button",
     group: "common",

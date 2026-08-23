@@ -4,7 +4,7 @@
 
 Each step can say **what kind of element** the target is so a label like Email does not steal the match from `id="email"`. The **as** field is a searchable combobox grouped into Common, Form, Text, Structure, and Relative.
 
-`set` still defaults to textbox, `choose` to select, `submit` to button. Locators then use label, placeholder, role, id, and name — not visible text — unless you pick `text`.
+`set` still defaults to textbox, `choose` to select, `submit` to button. Locators then use label, placeholder, role, id, and name — not visible text — unless you pick `text` or `placeholder`. **placeholder** matches `getByPlaceholder` only (fields whose hint text is Search, Email, …).
 
 Relative kinds:
 
@@ -22,8 +22,9 @@ Anyone whose page has a label and a field that share similar words (Email / `#em
 3. Target `Email` or `email`. Run. The input should fill, not the label.
 4. To click a label on purpose, set **as** to `text` or `label`.
 5. Type `h1` to click a heading, or `parent` / `child` after targeting a known node.
+6. To fill a field by its hint text, set **as** to `placeholder` and put that text in **target**.
 
-English: `set Email as input user@example.com`, `click Welcome as h1`, `click Card as parent`. `#email` in the target box still works as a CSS selector.
+English: `set Email as input user@example.com`, `set Search as placeholder q`, `click Welcome as h1`, `click Card as parent`. `#email` in the target box still works as a CSS selector.
 
 ## Checks
 

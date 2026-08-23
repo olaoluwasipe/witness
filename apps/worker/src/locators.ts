@@ -122,6 +122,14 @@ function buildAttempts(
     return attempts;
   }
 
+  if (resolved === "placeholder") {
+    attempts.push({
+      name: `getByPlaceholder(${target})`,
+      locator: page.getByPlaceholder(target, { exact: false }),
+    });
+    return attempts;
+  }
+
   for (const key of order) {
     switch (key) {
       case "data-testid":
