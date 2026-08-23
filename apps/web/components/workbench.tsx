@@ -334,6 +334,65 @@ function isUntested(testCase: ProductCase) {
   return !latest || latest.status !== "passed";
 }
 
+function latestRunStatus(testCase: ProductCase, run: Run | null, batch: Batch | null): string | null {
+  if (batch) {
+    for (let i = batch.items.length - 1; i >= 0; i -= 1) {
+      const item = batch.items[i];
+      if (item?.caseId === testCase.id) {
+        return item.status;
+      }
+    }
+  }
+  if (run && testCase.runs.some((summary) => summary.id === run.id)) {
+    return run.status;
+  }
+  return testCase.runs[0]?.status ?? null;
+}
+
+function runStatusLabel(status: string | null): string {
+  if (!status) {
+    return "Never run";
+  }
+  if (status === "queued") {
+    return "Queued";
+  }
+  if (status === "running") {
+    return "Running";
+  }
+  return `Last run: ${status}`;
+}
+
+function runStatusDotClass(status: string | null): string {
+  if (!status) {
+    return "border border-zinc-600 bg-transparent";
+  }
+  if (status === "passed") {
+    return "bg-emerald-400";
+  }
+  if (status === "failed" || status === "error") {
+    return "bg-red-400";
+  }
+  if (status === "running") {
+    return "bg-sky-400 animate-pulse";
+  }
+  if (status === "queued") {
+    return "bg-sky-400";
+  }
+  return "bg-zinc-500";
+}
+
+function RunStatusDot({ status }: { status: string | null }) {
+  const label = runStatusLabel(status);
+  return (
+    <span
+      role="img"
+      title={label}
+      aria-label={label}
+      className={`mt-px size-2 shrink-0 rounded-full ${runStatusDotClass(status)}`}
+    />
+  );
+}
+
 type BatchItem = { caseId: string; runId: string; status: string };
 
 type Batch = { items: BatchItem[]; stopped: boolean };
@@ -371,21 +430,14 @@ function batchTally(batch: Batch) {
 function caseRowMeta(testCase: ProductCase) {
   const severity = testCase.prompt.when.severity;
   const category = testCase.prompt.when.category?.trim();
+  if (!severity && !category) {
+    return undefined;
+  }
   return (
     <span className="flex max-w-[11rem] items-center gap-1">
-      <span className={statusTone(testCase.status)}>{testCase.status}</span>
-      {severity ? (
-        <>
-          <span className="text-zinc-700">·</span>
-          <span className={severityTone(severity)}>{severity}</span>
-        </>
-      ) : null}
-      {category ? (
-        <>
-          <span className="text-zinc-700">·</span>
-          <span className="truncate text-zinc-500">{category}</span>
-        </>
-      ) : null}
+      {severity ? <span className={severityTone(severity)}>{severity}</span> : null}
+      {severity && category ? <span className="text-zinc-700">·</span> : null}
+      {category ? <span className="truncate text-zinc-500">{category}</span> : null}
     </span>
   );
 }
@@ -1133,6 +1185,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
         depth={depth}
         selection={selection}
         run={run}
+        batch={batch}
         busy={busy}
         expanded={expandedCaseIds.has(testCase.id)}
         draggable={folderGroups.hasFolders && !busy && canEdit}
@@ -1876,6 +1929,7 @@ function ExplorerCase({
   depth,
   selection,
   run,
+  batch,
   busy,
   expanded,
   draggable,
@@ -1892,6 +1946,7 @@ function ExplorerCase({
   depth: number;
   selection: Selection | null;
   run: Run | null;
+  batch: Batch | null;
   busy: boolean;
   expanded: boolean;
   draggable: boolean;
@@ -1937,6 +1992,7 @@ function ExplorerCase({
             active={selection?.kind === "case" && selection.caseId === testCase.id}
             depth={depth}
             compact
+            leading={<RunStatusDot status={latestRunStatus(testCase, run, batch)} />}
             label={testCase.title}
             meta={caseRowMeta(testCase)}
             onClick={() => {
@@ -1998,6 +2054,7 @@ function ExplorerCase({
 function TreeButton({
   active,
   depth,
+  leading,
   label,
   meta,
   metaClass,
@@ -2006,6 +2063,7 @@ function TreeButton({
 }: {
   active: boolean;
   depth: number;
+  leading?: ReactNode;
   label: string;
   meta?: ReactNode;
   metaClass?: string;
@@ -2021,6 +2079,7 @@ function TreeButton({
       }`}
       style={{ paddingLeft: (compact ? 4 : 12) + depth * 14 }}
     >
+      {leading}
       <span className="min-w-0 flex-1 truncate font-mono">{label}</span>
       {meta ? (
         <span className={`shrink-0 ${metaClass ?? "text-zinc-600"}`}>{meta}</span>

@@ -25,6 +25,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Explorer run dots** — each case in the test list shows last-run status without expanding: hollow grey never run, blue queued, pulsing blue running, green passed, red failed, grey cancelled.
 - **Placeholder kind** — steps can set **as** to `placeholder` to match a field by its placeholder text.
 - **Delete cases** — Delete (one case) and Delete all remove cases, their runs, and videos; Login and Files stay.
 - **Suite-run CSV** — `POST /api/targets/:id/suite-runs` accepts a CSV (file, `text/csv`, or JSON `{ csv }`); rows upsert by `externalId` and always enqueue new runs.
