@@ -23,8 +23,9 @@ Anyone whose page has a label and a field that share similar words (Email / `#em
 4. To click a label on purpose, set **as** to `text` or `label`.
 5. Type `h1` to click a heading, or `parent` / `child` after targeting a known node.
 6. To fill a field by its hint text, set **as** to `placeholder` and put that text in **target**.
+7. To check that field is on the page, use **assert** → **element exists**, same kind and target (not **text on page**).
 
-English: `set Email as input user@example.com`, `set Search as placeholder q`, `click Welcome as h1`, `click Card as parent`. `#email` in the target box still works as a CSS selector.
+English: `set Email as input user@example.com`, `set Search as placeholder q`, `assert Search as placeholder`, `click Welcome as h1`, `click Card as parent`. `#email` in the target box still works as a CSS selector.
 
 ## Checks
 
@@ -35,3 +36,4 @@ English: `set Email as input user@example.com`, `set Search as placeholder q`, `
 - English does not yet infer kind from “the Email field”; use `as input` or the form.
 - `any` + `click` still tries visible text last, so an unscoped click on Email can hit the label.
 - Relative kinds are not combined with another kind in one step (`as input` plus parent); pick parent/child after matching the name, or use a CSS selector.
+- Assert **text on page** does not use `as`; use **element exists** for placeholder/role locators.

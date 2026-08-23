@@ -792,13 +792,51 @@ async function executeStep(
       };
     }
     case "assert": {
+      if (step.target && step.value) {
+        const found = await resolveLocator(
+          page,
+          step.target,
+          target.selectorPreference,
+          "any",
+          locateKind(step),
+        );
+        await showInView(found.locator);
+        const inputValue = await found.locator.inputValue().catch(() => null);
+        const text = (await found.locator.innerText().catch(() => "")).trim();
+        if (inputValue !== step.value && !text.includes(step.value)) {
+          throw new Error(
+            `Expected "${step.target}" to be "${step.value}", got "${inputValue ?? text}"`,
+          );
+        }
+        return {
+          type: "assert",
+          selector: found.selector,
+          candidates: found.candidates,
+          value: step.value,
+        };
+      }
+      if (step.as && step.target) {
+        const found = await resolveLocator(
+          page,
+          step.target,
+          target.selectorPreference,
+          "any",
+          locateKind(step),
+        );
+        await found.locator.waitFor({ state: "visible" });
+        await showInView(found.locator);
+        return {
+          type: "assert",
+          selector: found.selector,
+          candidates: found.candidates,
+          value: step.target,
+        };
+      }
       return executeExpect(
         page,
-        step.value && step.target
-          ? { kind: "field_or_text", target: step.target, value: step.value }
-          : step.target
-            ? { kind: "visible_text", texts: [step.target] }
-            : { kind: "visible_text", texts: [required(step.value, "assert needs a target or value")] },
+        step.target
+          ? { kind: "visible_text", texts: [step.target] }
+          : { kind: "visible_text", texts: [required(step.value, "assert needs a target or value")] },
         target,
         [],
         responses,

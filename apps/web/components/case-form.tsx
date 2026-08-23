@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, CASE_CATEGORIES, CASE_SEVERITIES, isAnonymousPersona, shouldUseSavedLogin } from "@witnessai/schema";
+import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, type TargetKind, CASE_CATEGORIES, CASE_SEVERITIES, isAnonymousPersona, shouldUseSavedLogin } from "@witnessai/schema";
 import { KindCombobox } from "./kind-combobox";
 import { CheckEditor, ExpectEditor, emptyCheck } from "./check-editor";
 
@@ -568,23 +568,17 @@ function ActionCard({
   onChange: (step: CasePromptActionStep) => void;
   onRemove: () => void;
 }) {
-  const fileListId = useId();
   const usesFile = isFileValueStep(step);
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-2">
-      <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[7rem_minmax(8.5rem,11rem)_1fr_1fr_1fr]">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
         <select
           disabled={disabled}
           value={step.intent}
-          onChange={(event) => {
-            const intent = event.target.value as (typeof INTENTS)[number];
-            onChange({
-              ...step,
-              intent,
-              secret: intent === "set" || intent === "choose" ? step.secret : undefined,
-            });
-          }}
-          className={inputClass}
+          onChange={(event) =>
+            onChange(applyIntent(step, event.target.value as (typeof INTENTS)[number]))
+          }
+          className={intentSelectClass}
         >
           {INTENTS.map((intent) => (
             <option key={intent} value={intent}>
@@ -592,59 +586,12 @@ function ActionCard({
             </option>
           ))}
         </select>
-        <KindCombobox
-          disabled={disabled || step.intent === "navigate"}
-          value={step.as ?? "any"}
-          onChange={(kind) => onChange({ ...step, as: kind === "any" ? undefined : kind })}
-        />
-        <input
-          disabled={disabled}
-          value={step.route ?? ""}
-          onChange={(event) => onChange({ ...step, route: event.target.value || undefined })}
-          placeholder="route"
-          className={inputClass}
-        />
-        <input
-          disabled={disabled}
-          value={step.target ?? ""}
-          onChange={(event) => onChange({ ...step, target: event.target.value || undefined })}
-          placeholder="target"
-          className={inputClass}
-        />
-        <div className="flex gap-2">
-          {usesFile ? (
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <input
-                disabled={disabled}
-                list={fileListId}
-                value={step.value ?? ""}
-                onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
-                placeholder={files.length ? "file name" : "upload in Files"}
-                className={inputClass}
-              />
-              <datalist id={fileListId}>
-                {files.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </datalist>
-            </div>
-          ) : (
-            <input
-              disabled={disabled}
-              type={step.secret ? "password" : "text"}
-              autoComplete="off"
-              value={step.value ?? ""}
-              onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
-              placeholder="value"
-              className={inputClass}
-            />
-          )}
-          {disabled || !canRemove ? null : (
-            <button type="button" className={ghostBtn} onClick={onRemove}>
-              ×
-            </button>
-          )}
-        </div>
+        <IntentFields step={step} disabled={disabled} files={files} onChange={onChange} />
+        {disabled || !canRemove ? null : (
+          <button type="button" className={ghostBtn} onClick={onRemove}>
+            ×
+          </button>
+        )}
       </div>
       {(step.intent === "set" || step.intent === "choose") && !usesFile ? (
         <label className="flex items-center gap-1.5 text-[10px] text-zinc-500">
@@ -746,6 +693,307 @@ function BranchCard({
   );
 }
 
+function IntentFields({
+  step,
+  disabled,
+  files,
+  onChange,
+}: {
+  step: CasePromptActionStep;
+  disabled: boolean;
+  files: string[];
+  onChange: (step: CasePromptActionStep) => void;
+}) {
+  const fileListId = useId();
+  if (step.intent === "navigate") {
+    return (
+      <input
+        disabled={disabled}
+        value={step.route ?? ""}
+        onChange={(event) => onChange({ ...step, route: event.target.value || undefined })}
+        placeholder="route"
+        className={rowInputClass}
+      />
+    );
+  }
+
+  if (step.intent === "wait") {
+    const mode = waitMode(step);
+    return (
+      <>
+        <select
+          disabled={disabled}
+          value={mode}
+          onChange={(event) => onChange(applyWaitMode(step, event.target.value as WaitMode))}
+          className={modeSelectClass}
+        >
+          <option value="timeout">timeout</option>
+          <option value="element">until visible</option>
+        </select>
+        {mode === "timeout" ? (
+          <input
+            disabled={disabled}
+            value={waitTimeoutMs(step)}
+            onChange={(event) =>
+              onChange({ ...step, value: event.target.value || undefined, target: undefined, as: undefined })
+            }
+            placeholder="ms"
+            className={rowInputClass}
+          />
+        ) : (
+          <>
+            <KindField step={step} disabled={disabled} omit={OMIT_FILE} onChange={onChange} />
+            <TargetField step={step} disabled={disabled} onChange={onChange} />
+          </>
+        )}
+      </>
+    );
+  }
+
+  if (step.intent === "assert") {
+    const mode = assertMode(step);
+    return (
+      <>
+        <select
+          disabled={disabled}
+          value={mode}
+          onChange={(event) => onChange(applyAssertMode(step, event.target.value as AssertMode))}
+          className={modeSelectClass}
+        >
+          <option value="text">text on page</option>
+          <option value="field">field equals</option>
+          <option value="element">element exists</option>
+        </select>
+        {mode === "text" ? (
+          <input
+            disabled={disabled}
+            value={step.target ?? ""}
+            onChange={(event) => onChange({ ...step, target: event.target.value || undefined })}
+            placeholder="visible text"
+            className={rowInputClass}
+          />
+        ) : null}
+        {mode === "field" || mode === "element" ? (
+          <>
+            <KindField
+              step={step}
+              disabled={disabled}
+              omit={mode === "element" ? OMIT_FILE_ANY : OMIT_FILE}
+              onChange={onChange}
+            />
+            <TargetField step={step} disabled={disabled} onChange={onChange} />
+          </>
+        ) : null}
+        {mode === "field" ? (
+          <input
+            disabled={disabled}
+            value={step.value ?? ""}
+            onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
+            placeholder="expected value"
+            className={rowInputClass}
+          />
+        ) : null}
+      </>
+    );
+  }
+
+  if (step.intent === "click" || step.intent === "submit") {
+    return (
+      <>
+        <KindField step={step} disabled={disabled} omit={OMIT_FILE} onChange={onChange} />
+        <TargetField step={step} disabled={disabled} onChange={onChange} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <KindField
+        step={step}
+        disabled={disabled}
+        omit={step.intent === "set" ? OMIT_NONE : OMIT_FILE}
+        onChange={onChange}
+      />
+      <TargetField step={step} disabled={disabled} onChange={onChange} />
+      {isFileValueStep(step) ? (
+        <div className="flex min-w-[8rem] flex-1 flex-col gap-1">
+          <input
+            disabled={disabled}
+            list={fileListId}
+            value={step.value ?? ""}
+            onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
+            placeholder={files.length ? "file name" : "upload in Files"}
+            className={rowInputClass}
+          />
+          <datalist id={fileListId}>
+            {files.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </div>
+      ) : (
+        <input
+          disabled={disabled}
+          type={step.secret ? "password" : "text"}
+          autoComplete="off"
+          value={step.value ?? ""}
+          onChange={(event) => onChange({ ...step, value: event.target.value || undefined })}
+          placeholder="value"
+          className={rowInputClass}
+        />
+      )}
+    </>
+  );
+}
+
+function KindField({
+  step,
+  disabled,
+  omit,
+  onChange,
+}: {
+  step: CasePromptActionStep;
+  disabled: boolean;
+  omit: readonly TargetKind[];
+  onChange: (step: CasePromptActionStep) => void;
+}) {
+  return (
+    <KindCombobox
+      disabled={disabled}
+      value={step.as ?? "any"}
+      omit={omit}
+      className="w-[11rem] shrink-0"
+      onChange={(kind) => onChange({ ...step, as: kind === "any" ? undefined : kind })}
+    />
+  );
+}
+
+function TargetField({
+  step,
+  disabled,
+  onChange,
+}: {
+  step: CasePromptActionStep;
+  disabled: boolean;
+  onChange: (step: CasePromptActionStep) => void;
+}) {
+  return (
+    <input
+      disabled={disabled}
+      value={step.target ?? ""}
+      onChange={(event) => onChange({ ...step, target: event.target.value || undefined })}
+      placeholder={targetPlaceholder(step.as)}
+      className={rowInputClass}
+    />
+  );
+}
+
+function applyIntent(step: CasePromptActionStep, intent: CasePromptActionStep["intent"]): CasePromptActionStep {
+  const next: CasePromptActionStep = { ...step, intent };
+  if (intent !== "set" && intent !== "choose") {
+    delete next.secret;
+  }
+  if (intent === "navigate") {
+    delete next.as;
+    delete next.target;
+    delete next.value;
+    next.route = next.route ?? "/";
+    return next;
+  }
+  delete next.route;
+  if (next.as === "file" && intent !== "set") {
+    delete next.as;
+  }
+  if (intent === "click" || intent === "submit") {
+    delete next.value;
+    return next;
+  }
+  if (intent === "wait") {
+    return applyWaitMode(next, next.as ? "element" : "timeout");
+  }
+  return next;
+}
+
+type WaitMode = "timeout" | "element";
+type AssertMode = "text" | "field" | "element";
+
+function waitMode(step: CasePromptActionStep): WaitMode {
+  if (step.as) {
+    return "element";
+  }
+  const ms = waitTimeoutMs(step);
+  if (ms && !step.target) {
+    return "timeout";
+  }
+  if (step.target && /^\d+$/.test(step.target.trim()) && !step.as) {
+    return "timeout";
+  }
+  if (step.target) {
+    return "element";
+  }
+  return "timeout";
+}
+
+function waitTimeoutMs(step: CasePromptActionStep) {
+  if (step.value && /^\d+$/.test(step.value.trim())) {
+    return step.value.trim();
+  }
+  if (step.target && /^\d+$/.test(step.target.trim())) {
+    return step.target.trim();
+  }
+  return step.value ?? "";
+}
+
+function applyWaitMode(step: CasePromptActionStep, mode: WaitMode): CasePromptActionStep {
+  if (mode === "timeout") {
+    const ms = waitTimeoutMs(step) || "1000";
+    return { ...step, value: ms, target: undefined, as: undefined };
+  }
+  const target = step.target && !/^\d+$/.test(step.target.trim()) ? step.target : undefined;
+  return { ...step, target, value: undefined, as: step.as };
+}
+
+function assertMode(step: CasePromptActionStep): AssertMode {
+  if (step.value) {
+    return "field";
+  }
+  if (step.as) {
+    return "element";
+  }
+  return "text";
+}
+
+function applyAssertMode(step: CasePromptActionStep, mode: AssertMode): CasePromptActionStep {
+  if (mode === "text") {
+    return { ...step, as: undefined, value: undefined };
+  }
+  if (mode === "field") {
+    return { ...step, value: step.value ?? "" };
+  }
+  return {
+    ...step,
+    value: undefined,
+    as: step.as && step.as !== "any" ? step.as : "placeholder",
+  };
+}
+
+function targetPlaceholder(as: TargetKind | undefined) {
+  if (as === "placeholder") {
+    return "placeholder text";
+  }
+  if (as === "text") {
+    return "visible text";
+  }
+  if (as && as !== "any") {
+    return `${as} name`;
+  }
+  return "target";
+}
+
+const OMIT_NONE: readonly TargetKind[] = [];
+const OMIT_FILE: readonly TargetKind[] = ["file"];
+const OMIT_FILE_ANY: readonly TargetKind[] = ["file", "any"];
+
 function isFileValueStep(step: CasePromptActionStep) {
   return String(step.as ?? "") === "file";
 }
@@ -808,8 +1056,13 @@ function Field({
   );
 }
 
-const inputClass =
-  "w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500 disabled:opacity-70";
+const controlClass =
+  "rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500 disabled:opacity-70";
+
+const inputClass = `w-full ${controlClass}`;
+const rowInputClass = `min-w-[8rem] flex-1 ${controlClass}`;
+const intentSelectClass = `w-[7.5rem] shrink-0 ${controlClass}`;
+const modeSelectClass = `w-[9.75rem] shrink-0 ${controlClass}`;
 
 function severityTone(severity: string | undefined) {
   if (severity === "blocker") {

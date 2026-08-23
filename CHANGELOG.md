@@ -6,6 +6,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **Step fields** — each What step only shows the inputs that intent uses. Assert is **text on page**, **field equals**, or **element exists** (so `placeholder` locates with `getByPlaceholder`). Wait is **timeout** or **until visible**.
+
 - **Test cases header** — Add case, Upload CSV, Sample, and Delete all sit in an **Actions** menu instead of a row of links.
 
 - **Local ports** — the control plane is `3201`; MinIO is `9031` (API) and `9032` (console) so they clash less with other local software.

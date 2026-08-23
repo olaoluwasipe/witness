@@ -25,14 +25,20 @@ function matchesQuery(def: TargetKindDef, query: string) {
   return haystack.includes(query);
 }
 
+const NO_OMIT: readonly TargetKind[] = [];
+
 export function KindCombobox({
   value,
   disabled,
   onChange,
+  omit = NO_OMIT,
+  className,
 }: {
   value: TargetKind;
   disabled: boolean;
   onChange: (kind: TargetKind) => void;
+  omit?: readonly TargetKind[];
+  className?: string;
 }) {
   const listId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -43,10 +49,13 @@ export function KindCombobox({
 
   const selected = TARGET_KIND_DEFS.find((def) => def.id === value) ?? TARGET_KIND_DEFS[0];
   const filter = open ? query.trim().toLowerCase() : "";
-  const filtered = useMemo(
-    () => TARGET_KIND_DEFS.filter((def) => matchesQuery(def, filter)),
-    [filter],
-  );
+  const omitted = omit.join(",");
+  const filtered = useMemo(() => {
+    const skip = new Set(omitted === "" ? [] : omitted.split(","));
+    return TARGET_KIND_DEFS.filter(
+      (def) => matchesQuery(def, filter) && (!skip.has(def.id) || def.id === value),
+    );
+  }, [filter, omitted, value]);
   const groups = TARGET_KIND_GROUPS.map((group) => ({
     group,
     items: filtered.filter((def) => def.group === group),
@@ -109,7 +118,7 @@ export function KindCombobox({
   }
 
   return (
-    <div ref={rootRef} className="relative min-w-0">
+    <div ref={rootRef} className={`relative min-w-0 ${className ?? ""}`}>
       <input
         ref={inputRef}
         disabled={disabled}
