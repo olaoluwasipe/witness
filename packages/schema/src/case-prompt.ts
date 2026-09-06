@@ -56,6 +56,7 @@ export const casePromptSchema = z.object({
     severity: z.enum(["blocker", "high", "medium"]).optional(),
     category: z.string().optional(),
     folder: z.string().optional(),
+    viewport: z.string().optional(),
   }),
   what: z.object({
     title: z.string().min(1, "What needs a title"),
@@ -95,6 +96,7 @@ export function compilePromptToSpec(prompt: CasePrompt): CaseSpec {
       ...(prompt.when.severity ? { severity: prompt.when.severity } : {}),
       ...(prompt.when.category ? { category: prompt.when.category } : {}),
       ...(prompt.when.folder?.trim() ? { folder: prompt.when.folder.trim() } : {}),
+      ...(prompt.when.viewport?.trim() ? { viewport: prompt.when.viewport.trim() } : {}),
     },
     steps: withEntry,
     expects: prompt.what.expects,
@@ -160,6 +162,7 @@ export function specToPrompt(spec: CaseSpec): CasePrompt {
       ...(spec.setup?.severity ? { severity: spec.setup.severity } : {}),
       ...(spec.setup?.category ? { category: spec.setup.category } : {}),
       ...(spec.setup?.folder ? { folder: spec.setup.folder } : {}),
+      ...(spec.setup?.viewport ? { viewport: spec.setup.viewport } : {}),
     },
     what: {
       title: spec.title,
@@ -180,6 +183,7 @@ export function promptToSourceEnglish(prompt: CasePrompt): string {
     prompt.when.severity,
     prompt.when.category,
     prompt.when.folder,
+    prompt.when.viewport,
   ]
     .filter(Boolean)
     .join("; ");

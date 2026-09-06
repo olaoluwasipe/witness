@@ -43,6 +43,9 @@ const HEADER_ALIASES: Record<string, keyof CsvCaseRow> = {
   folder: "folder",
   suite: "folder",
   group: "folder",
+  viewport: "viewport",
+  device: "viewport",
+  screen: "viewport",
 };
 
 type CsvCaseRow = {
@@ -57,6 +60,7 @@ type CsvCaseRow = {
   severity: string;
   category: string;
   folder: string;
+  viewport: string;
 };
 
 export type CaseCsvRecord = {
@@ -275,6 +279,7 @@ export function parseCaseCsvRecords(text: string): CaseCsvRecord[] {
       severity: "",
       category: "",
       folder: "",
+      viewport: "",
     };
     columns.forEach((column, columnIndex) => {
       if (!column) {
@@ -332,6 +337,7 @@ function rowToPrompt(row: CsvCaseRow): CasePrompt {
       ...(parseSeverity(row.severity) ? { severity: parseSeverity(row.severity) } : {}),
       ...(row.category.trim() ? { category: row.category.trim() } : {}),
       ...(row.folder.trim() ? { folder: row.folder.trim() } : {}),
+      ...(row.viewport.trim() ? { viewport: row.viewport.trim() } : {}),
     },
     what: {
       title: row.title,

@@ -74,6 +74,29 @@ export {
 export { RUNS_QUEUE, type RunJobData, type RunJobKind } from "./queue";
 export { screencastChannel, screencastLatestKey, runCancelKey, personaLockKey } from "./screencast";
 export {
+  DEVICE_PRESETS,
+  DEVICE_PRESET_GROUPS,
+  DEFAULT_DESKTOP_ITEM,
+  DEFAULT_VIEWPORT,
+  DEFAULT_VIEWPORT_CATALOG,
+  VIEWPORT_GROUPS,
+  VIEWPORT_KINDS,
+  activeViewportItem,
+  cssViewport,
+  customViewportItem,
+  findViewportItem,
+  mergeViewportCatalog,
+  parseViewportCatalog,
+  resolveRunViewport,
+  viewportCatalogSchema,
+  viewportItemSchema,
+  viewportSlug,
+  type ViewportCatalog,
+  type ViewportGroup,
+  type ViewportItem,
+  type ViewportKind,
+} from "./viewport";
+export {
   isAnonymousPersona,
   shouldUseSavedLogin,
   isEmptyLoginRecipe,

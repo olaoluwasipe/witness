@@ -134,6 +134,7 @@ export const caseSpecSchema = z.object({
       severity: z.enum(["blocker", "high", "medium"]).optional(),
       category: z.string().optional(),
       folder: z.string().optional(),
+      viewport: z.string().optional(),
     })
     .optional(),
   steps: z.array(caseSpecStepSchema),
