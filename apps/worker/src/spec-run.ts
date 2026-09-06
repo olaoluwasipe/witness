@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, type Browser, type BrowserContext, type Locator, type Page } from "playwright";
+import { chromium, devices, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright";
 import { prisma } from "@witnessai/db";
 import {
   caseSpecSchema,
@@ -10,8 +10,10 @@ import {
   isAnonymousPersona,
   activeGuard,
   collapseSpace,
+  cssViewport,
   guardLabel,
   isBranchStep,
+  resolveRunViewport,
   traceSchema,
   targetKindDef,
   type CaseSpec,
@@ -22,6 +24,7 @@ import {
   type Trace,
   type TraceAction,
   type TraceActionType,
+  type ViewportItem,
 } from "@witnessai/schema";
 import { openLoginCatalog, openSpecSecrets } from "@witnessai/schema/at-rest";
 import {
@@ -39,7 +42,6 @@ import { downloadToFile, isMissingObject, productFileKey, uploadFile, uploadJson
 import { resolveTargetUrl } from "./urls.js";
 import { syncSuiteRunStatus } from "./suite-run.js";
 
-const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
 const STEP_DWELL_MS = 1_100;
 const ACTION_SETTLE_MS = 350;
 const GUARD_TIMEOUT_MS = 800;
@@ -68,6 +70,7 @@ const HELLO_SPEC: CaseSpec = caseSpecSchema.parse({
 type TargetConfig = {
   id?: string;
   baseUrl: string;
+  viewportCatalog: unknown;
   viewport: { width: number; height: number };
   timezone: string;
   selectorPreference: string[];
@@ -171,6 +174,8 @@ export async function runSpec(runId: string) {
       shouldLock && target.id ? await acquirePersonaLock(target.id, personaName, cancel) : null;
     const storedState = shouldLogin ? await loadStorageState(recipe) : undefined;
     let signedInWithCredentials = false;
+    const viewportItem = resolveRunViewport(target.viewportCatalog, spec.setup?.viewport);
+    target.viewport = cssViewport(viewportItem);
 
     browser = await chromium.launch({
       headless: true,
@@ -180,7 +185,7 @@ export async function runSpec(runId: string) {
         : {}),
     });
     context = await browser.newContext({
-      viewport: target.viewport,
+      ...playwrightContextFromItem(viewportItem),
       timezoneId: target.timezone,
       recordVideo: { dir: videoDir, size: target.viewport },
       ...(storedState ? { storageState: storedState } : {}),
@@ -591,7 +596,8 @@ function loadSpecAndTarget(record: {
     target: {
       id: row?.id,
       baseUrl,
-      viewport: readViewport(row?.viewport),
+      viewportCatalog: row?.viewport,
+      viewport: cssViewport(resolveRunViewport(row?.viewport, null)),
       timezone: row?.timezone ?? process.env.TARGET_TZ ?? "Africa/Lagos",
       selectorPreference: readStringArray(
         row?.selectorPreference,
@@ -1269,15 +1275,21 @@ function parseTimeout(value: string | undefined) {
   return Number(trimmed);
 }
 
-function readViewport(value: unknown) {
-  if (value && typeof value === "object" && "width" in value && "height" in value) {
-    const width = Number((value as { width: unknown }).width);
-    const height = Number((value as { height: unknown }).height);
-    if (width > 0 && height > 0) {
-      return { width, height };
-    }
+function playwrightContextFromItem(item: ViewportItem): BrowserContextOptions {
+  const named = item.playwrightDevice ? devices[item.playwrightDevice] : undefined;
+  if (named) {
+    return {
+      ...named,
+      viewport: named.viewport ?? { width: item.width, height: item.height },
+    };
   }
-  return DEFAULT_VIEWPORT;
+  return {
+    viewport: { width: item.width, height: item.height },
+    ...(item.isMobile !== undefined ? { isMobile: item.isMobile } : {}),
+    ...(item.hasTouch !== undefined ? { hasTouch: item.hasTouch } : {}),
+    ...(item.deviceScaleFactor !== undefined ? { deviceScaleFactor: item.deviceScaleFactor } : {}),
+    ...(item.userAgent ? { userAgent: item.userAgent } : {}),
+  };
 }
 
 function readStringArray(value: unknown, fallback: string[]) {
