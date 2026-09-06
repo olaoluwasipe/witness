@@ -2,7 +2,7 @@
 
 ## What it does
 
-Upload a CSV or TSV of cases. Each row becomes a What/When/Where prompt you can edit in the form. Comma vs tab is detected from the header (more tabs than commas → TSV). Extra columns are ignored. Optional `externalId` (`slug`, `key`, `id`) is the stable id for CI upserts; if omitted, Witness slugs `title`. Optional `severity` (`blocker`, `high`, `medium`), `category` (free text; suggestions: `escalation`, `scope`, `tenant`, `ui-parity`, `audit`), and `folder` (`RBAC`, `UI responses`; aliases `suite`, `group`) show on the case form and explorer.
+Upload a CSV or TSV of cases. Each row becomes a What/When/Where prompt you can edit in the form. Comma vs tab is detected from the header (more tabs than commas → TSV). Extra columns are ignored. Optional `externalId` (`slug`, `key`, `id`) is the stable id for CI upserts; if omitted, Witness slugs `title`. Optional `severity` (`blocker`, `high`, `medium`), `category` (free text; suggestions: `escalation`, `scope`, `tenant`, `ui-parity`, `audit`), `folder` (`RBAC`, `UI responses`; aliases `suite`, `group`), and `viewport` (`iphone-13`; aliases `device`, `screen`) show on the case form and explorer.
 
 The form and CSV write the same `CasePrompt`. Re-uploading a row with the same `externalId` updates that case instead of creating a copy. The same file can be posted to `POST /api/targets/:id/suite-runs` on any Witness host (see [suite-runs](suite-runs.md)).
 

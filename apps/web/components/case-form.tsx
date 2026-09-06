@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, type TargetKind, CASE_CATEGORIES, CASE_SEVERITIES, isAnonymousPersona, shouldUseSavedLogin } from "@witnessai/schema";
+import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, type TargetKind, type ViewportItem, CASE_CATEGORIES, CASE_SEVERITIES, isAnonymousPersona, shouldUseSavedLogin } from "@witnessai/schema";
 import { KindCombobox } from "./kind-combobox";
 import { CheckEditor, ExpectEditor, emptyCheck } from "./check-editor";
 
@@ -103,6 +103,7 @@ export function CaseForm({
   busy,
   readOnly,
   personas = [],
+  viewports = [],
   files = [],
   folders = [],
 }: {
@@ -113,12 +114,14 @@ export function CaseForm({
   busy?: boolean;
   readOnly?: boolean;
   personas?: string[];
+  viewports?: ViewportItem[];
   files?: string[];
   folders?: string[];
 }) {
   const disabled = Boolean(readOnly);
   const categoryListId = useId();
   const personaListId = useId();
+  const viewportListId = useId();
   const folderListId = useId();
 
   function update(next: CasePrompt) {
@@ -183,6 +186,33 @@ export function CaseForm({
             {personaHint(prompt.when.persona, personas, shouldUseSavedLogin(prompt.when)) ? (
               <span className="text-[11px] text-amber-300">
                 {personaHint(prompt.when.persona, personas, shouldUseSavedLogin(prompt.when))}
+              </span>
+            ) : null}
+          </Field>
+          <Field label="Viewport">
+            <input
+              disabled={disabled}
+              list={viewportListId}
+              value={prompt.when.viewport ?? ""}
+              onChange={(event) =>
+                update({
+                  ...prompt,
+                  when: { ...prompt.when, viewport: event.target.value || undefined },
+                })
+              }
+              placeholder="product default"
+              className={inputClass}
+            />
+            <datalist id={viewportListId}>
+              {viewports.map((item) => (
+                <option key={item.slug} value={item.slug}>
+                  {item.name}
+                </option>
+              ))}
+            </datalist>
+            {viewportHint(prompt.when.viewport, viewports) ? (
+              <span className="text-[11px] text-amber-300">
+                {viewportHint(prompt.when.viewport, viewports)}
               </span>
             ) : null}
           </Field>
@@ -1025,6 +1055,20 @@ function setStepGuard(
     next.unless = guard;
   }
   return next;
+}
+
+function viewportHint(viewport: string | undefined, items: ViewportItem[]) {
+  const wanted = viewport?.trim() ?? "";
+  if (!wanted) {
+    return null;
+  }
+  if (items.some((item) => item.slug.toLowerCase() === wanted.toLowerCase() || item.name.toLowerCase() === wanted.toLowerCase())) {
+    return null;
+  }
+  if (items.length === 0) {
+    return "Add this device on Viewport in the header, or leave blank for the product default.";
+  }
+  return `No viewport named "${wanted}" on this product`;
 }
 
 function personaHint(persona: string | undefined, names: string[], wantsLogin: boolean) {

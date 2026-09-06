@@ -2,7 +2,21 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { CASE_SEVERITIES, isAnonymousPersona, type CasePrompt, type CasePromptStep, type RedactedLoginCatalog } from "@witnessai/schema";
+import {
+  CASE_SEVERITIES,
+  DEVICE_PRESETS,
+  VIEWPORT_KINDS,
+  customViewportItem,
+  isAnonymousPersona,
+  parseViewportCatalog,
+  viewportSlug,
+  type CasePrompt,
+  type CasePromptStep,
+  type RedactedLoginCatalog,
+  type ViewportCatalog,
+  type ViewportItem,
+  type ViewportKind,
+} from "@witnessai/schema";
 import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
 import { FilesPanel } from "@/components/files-panel";
 import { UserMenu } from "@/components/user-menu";
@@ -24,6 +38,7 @@ type Product = {
   name: string;
   baseUrl: string;
   loginRecipe: RedactedLoginCatalog | null;
+  viewport: ViewportCatalog;
   showCursor: boolean;
   cases: ProductCase[];
   role?: string;
@@ -1270,6 +1285,12 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                 onSaved={(next) => setProduct(next)}
                 onError={setError}
               />
+              <ViewportPanel
+                product={product}
+                busy={busy}
+                onSaved={(next) => setProduct(next)}
+                onError={setError}
+              />
             </>
           ) : null}
           {selectedCase && canEdit ? (
@@ -1713,6 +1734,7 @@ function CasePane({
           readOnly={readOnly}
           submitLabel={testCase ? "Save changes" : "Save case"}
           personas={product?.loginRecipe?.personas.map((entry) => entry.name) ?? []}
+          viewports={parseViewportCatalog(product?.viewport).items}
           folders={folders}
           files={files}
         />
@@ -2312,6 +2334,245 @@ function CursorToggle({
       Cursor
       <span className={`ml-2 ${on ? "text-emerald-400" : "text-zinc-500"}`}>{on ? "On" : "Off"}</span>
     </button>
+  );
+}
+
+function uniqueViewportSlug(name: string, items: ViewportItem[]) {
+  const base = viewportSlug(name);
+  const used = new Set(items.map((item) => item.slug.toLowerCase()));
+  if (!used.has(base)) {
+    return base;
+  }
+  let n = 2;
+  while (used.has(`${base}-${n}`)) {
+    n += 1;
+  }
+  return `${base}-${n}`;
+}
+
+function ViewportPanel({
+  product,
+  busy,
+  onSaved,
+  onError,
+}: {
+  product: Product;
+  busy: boolean;
+  onSaved: (product: Product) => void;
+  onError: (message: string | null) => void;
+}) {
+  const catalog = parseViewportCatalog(product.viewport);
+  const active = catalog.items.find((item) => item.slug === catalog.active) ?? catalog.items[0];
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [query, setQuery] = useState("");
+  const [customName, setCustomName] = useState("");
+  const [customWidth, setCustomWidth] = useState("390");
+  const [customHeight, setCustomHeight] = useState("844");
+  const [customKind, setCustomKind] = useState<ViewportKind>("phone");
+
+  async function saveCatalog(next: ViewportCatalog) {
+    setSaving(true);
+    onError(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ viewport: next }),
+      });
+      const data = (await response.json()) as Product & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not save viewport");
+      }
+      onSaved(data);
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : "Could not save viewport");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function setActive(slug: string) {
+    void saveCatalog({ ...catalog, active: slug });
+  }
+
+  function addItem(item: ViewportItem) {
+    if (catalog.items.some((entry) => entry.slug.toLowerCase() === item.slug.toLowerCase())) {
+      void saveCatalog({ ...catalog, active: item.slug });
+      return;
+    }
+    const next = { ...item, slug: uniqueViewportSlug(item.slug || item.name, catalog.items) };
+    void saveCatalog({ active: next.slug, items: [...catalog.items, next] });
+  }
+
+  function removeItem(slug: string) {
+    if (catalog.items.length <= 1) {
+      return;
+    }
+    const items = catalog.items.filter((item) => item.slug !== slug);
+    const activeSlug = catalog.active === slug ? items[0].slug : catalog.active;
+    void saveCatalog({ active: activeSlug, items });
+  }
+
+  function addCustom() {
+    const width = Number(customWidth);
+    const height = Number(customHeight);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) {
+      onError("Custom viewport needs a width and height");
+      return;
+    }
+    const name = customName.trim() || `${width}×${height}`;
+    const item = customViewportItem(name, width, height, customKind);
+    addItem({ ...item, slug: uniqueViewportSlug(item.slug, catalog.items) });
+    setCustomName("");
+  }
+
+  const filter = query.trim().toLowerCase();
+  const savedSlugs = new Set(catalog.items.map((item) => item.slug.toLowerCase()));
+  const available = DEVICE_PRESETS.filter((item) => {
+    if (savedSlugs.has(item.slug.toLowerCase())) {
+      return false;
+    }
+    if (!filter) {
+      return true;
+    }
+    return `${item.name} ${item.slug} ${item.group} ${item.width}x${item.height}`.toLowerCase().includes(filter);
+  });
+
+  const fieldClass =
+    "w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500";
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        disabled={busy || saving}
+        onClick={() => setOpen((value) => !value)}
+        className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+      >
+        Viewport
+        <span className="ml-2 text-zinc-200">{active?.name ?? "Desktop"}</span>
+      </button>
+      {open ? (
+        <div className="absolute right-0 z-20 mt-2 w-[26rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl">
+          <p className="mb-2 text-[11px] text-zinc-500">
+            Active size is the default. A case Viewport field can pick another saved device.
+          </p>
+          <div className="mb-3 flex flex-col gap-1">
+            {catalog.items.map((item) => (
+              <div key={item.slug} className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => setActive(item.slug)}
+                  className={`min-w-0 flex-1 rounded-md px-2 py-1 text-left text-[11px] ${
+                    item.slug === catalog.active ? "bg-zinc-100 text-zinc-900" : "bg-zinc-800 text-zinc-300"
+                  }`}
+                >
+                  {item.name}
+                  <span className="ml-2 text-zinc-500">
+                    {item.width}×{item.height}
+                  </span>
+                </button>
+                {catalog.items.length > 1 ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    aria-label={`Remove ${item.name}`}
+                    onClick={() => removeItem(item.slug)}
+                    className="px-1 text-[11px] text-zinc-500 hover:text-red-300"
+                  >
+                    ×
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+          <label className="mb-2 flex flex-col gap-1">
+            <span className="text-[11px] text-zinc-500">Add from catalog</span>
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="iPhone 13, iPad, Z Fold…"
+              className={fieldClass}
+            />
+          </label>
+          <div className="mb-3 max-h-36 overflow-auto">
+            {available.slice(0, 12).map((item) => (
+              <button
+                key={item.slug}
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  addItem(item);
+                  setQuery("");
+                }}
+                className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[11px] text-zinc-300 hover:bg-zinc-800"
+              >
+                <span>{item.name}</span>
+                <span className="text-zinc-600">
+                  {item.width}×{item.height}
+                </span>
+              </button>
+            ))}
+            {available.length === 0 ? (
+              <p className="px-2 py-1 text-[11px] text-zinc-600">No matching devices</p>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-[1fr_4.5rem_4.5rem_5.5rem_auto] items-end gap-1">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-zinc-500">Custom</span>
+              <input
+                value={customName}
+                onChange={(event) => setCustomName(event.target.value)}
+                placeholder="Kiosk"
+                className={fieldClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-zinc-500">W</span>
+              <input
+                value={customWidth}
+                onChange={(event) => setCustomWidth(event.target.value)}
+                inputMode="numeric"
+                className={fieldClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-zinc-500">H</span>
+              <input
+                value={customHeight}
+                onChange={(event) => setCustomHeight(event.target.value)}
+                inputMode="numeric"
+                className={fieldClass}
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-zinc-500">Kind</span>
+              <select
+                value={customKind}
+                onChange={(event) => setCustomKind(event.target.value as ViewportKind)}
+                className={fieldClass}
+              >
+                {VIEWPORT_KINDS.map((kind) => (
+                  <option key={kind} value={kind}>
+                    {kind}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={addCustom}
+              className="rounded-md bg-zinc-800 px-2 py-1.5 text-[11px] text-zinc-200 hover:bg-zinc-700"
+            >
+              Add
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

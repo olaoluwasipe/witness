@@ -25,6 +25,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Viewport devices** — a product Viewport list (iPhone, iPad, Z Fold 6, custom sizes) sets the Chrome size for runs; a case can pick a saved slug or use the product default.
 - **Explorer run dots** — each case in the test list shows last-run status without expanding: hollow grey never run, blue queued, pulsing blue running, green passed, red failed, grey cancelled.
 - **Placeholder kind** — steps can set **as** to `placeholder` to match a field by its placeholder text.
 - **Delete cases** — Delete (one case) and Delete all remove cases, their runs, and videos; Login and Files stay.

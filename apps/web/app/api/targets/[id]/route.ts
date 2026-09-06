@@ -3,6 +3,8 @@ import { prisma } from "@witnessai/db";
 import {
   catalogStorageKeys,
   mergeLoginCatalog,
+  mergeViewportCatalog,
+  parseViewportCatalog,
   redactLoginCatalog,
 } from "@witnessai/schema";
 import { revealPromptSecrets, revealSpecSecrets, sealLoginCatalog } from "@witnessai/schema/at-rest";
@@ -19,6 +21,7 @@ const patchTargetSchema = z.object({
   baseUrl: z.string().url().optional(),
   loginRecipe: z.unknown().optional(),
   showCursor: z.boolean().optional(),
+  viewport: z.unknown().optional(),
 });
 
 export async function GET(
@@ -69,6 +72,7 @@ export async function PATCH(
       baseUrl?: string;
       loginRecipe?: ReturnType<typeof mergeLoginCatalog>;
       showCursor?: boolean;
+      viewport?: ReturnType<typeof mergeViewportCatalog>;
     } = {};
 
     if (body.name) {
@@ -90,6 +94,9 @@ export async function PATCH(
     }
     if (body.showCursor !== undefined) {
       data.showCursor = body.showCursor;
+    }
+    if (body.viewport !== undefined) {
+      data.viewport = mergeViewportCatalog(existing.viewport, body.viewport);
     }
 
     const target = await prisma.target.update({
@@ -129,6 +136,7 @@ export async function PATCH(
 function serializeTarget<
   T extends {
     loginRecipe: unknown;
+    viewport?: unknown;
     cases?: Array<{ prompt: unknown; spec: unknown }>;
   },
 >(target: T, role: import("@/lib/auth").Role) {
@@ -136,6 +144,7 @@ function serializeTarget<
   return {
     ...target,
     loginRecipe: caps.canEdit ? redactLoginCatalog(target.loginRecipe) : null,
+    viewport: parseViewportCatalog(target.viewport),
     cases: target.cases?.map((testCase) => ({
       ...testCase,
       prompt: revealPromptSecrets(testCase.prompt, caps.canEdit),
