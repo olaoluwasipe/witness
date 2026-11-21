@@ -816,6 +816,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   const tally = batch ? batchTally(batch) : null;
   const canEdit = product?.canEdit !== false;
   const canRun = product?.canRun !== false;
+  const canManage = Boolean(product?.canManage);
   const errorCounts = runErrorCounts(run);
   const video = run?.artifacts.find((artifact) => artifact.kind === "video");
   const selectedStep =
@@ -1245,6 +1246,11 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
           </Link>
           <span className="text-zinc-600">/</span>
           <span className="truncate text-zinc-100">{product?.name ?? "…"}</span>
+          {product?.baseUrl ? (
+            <span className="hidden max-w-[14rem] truncate font-mono text-[11px] text-zinc-500 sm:inline" title={product.baseUrl}>
+              {product.baseUrl}
+            </span>
+          ) : null}
           {selectedCase ? (
             <>
               <span className="text-zinc-600">/</span>
@@ -1272,6 +1278,14 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                 onSaved={(next) => setProduct(next)}
                 onError={setError}
               />
+              {canManage ? (
+                <BaseUrlPanel
+                  product={product}
+                  busy={busy}
+                  onSaved={(next) => setProduct(next)}
+                  onError={setError}
+                />
+              ) : null}
               <FilesPanel
                 productId={product.id}
                 files={testFiles}
@@ -2571,6 +2585,103 @@ function ViewportPanel({
             </button>
           </div>
         </div>
+      ) : null}
+    </div>
+  );
+}
+
+function BaseUrlPanel({
+  product,
+  busy,
+  onSaved,
+  onError,
+}: {
+  product: Product;
+  busy: boolean;
+  onSaved: (product: Product) => void;
+  onError: (message: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState(product.baseUrl);
+
+  useEffect(() => {
+    setDraft(product.baseUrl);
+  }, [product.id, product.baseUrl]);
+
+  async function save() {
+    setSaving(true);
+    onError(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ baseUrl: draft.trim() }),
+      });
+      const data = (await response.json()) as Product & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not save base URL");
+      }
+      onSaved(data);
+      setOpen(false);
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : "Could not save base URL");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => setOpen((value) => !value)}
+        className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+      >
+        Base URL
+      </button>
+      {open ? (
+        <form
+          className="absolute right-0 z-20 mt-2 w-[22rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <label className="flex flex-col gap-1 text-[11px] text-zinc-500">
+            Origin for runs
+            <input
+              required
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder="https://app.example.com"
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            />
+          </label>
+          <p className="mt-2 text-[11px] leading-snug text-zinc-500">
+            Saved sessions may not apply on a new host. Clear Login if the origin changed.
+          </p>
+          <div className="mt-3 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(product.baseUrl);
+                setOpen(false);
+              }}
+              className="rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-100"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving || !draft.trim()}
+              className="rounded-md bg-zinc-100 px-2 py-1 text-[11px] font-medium text-zinc-900 disabled:opacity-40"
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </form>
       ) : null}
     </div>
   );
