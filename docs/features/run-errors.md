@@ -24,3 +24,4 @@ Errors are stored when the run finishes (`consoleErrors`, `networkFailures`, `pr
 
 - Console and network lists fill in after the run completes, not live while Playwright is still going.
 - The drawer is per run, not an aggregate across all runs of a case.
+- Live status reconnects on a failed poll (`run-poll.md`); this drawer still reads the run after it is terminal.

@@ -562,6 +562,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   const [testFiles, setTestFiles] = useState<string[]>([]);
   const [batch, setBatch] = useState<Batch | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const pollFailCount = useRef(0);
 
   const loadProduct = useCallback(async () => {
     const response = await fetch(`/api/targets/${productId}`, { cache: "no-store" });
@@ -724,23 +725,51 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   }, [selectedCase?.id, selection?.kind]);
 
   const poll = useCallback(async (id: string) => {
-    const response = await fetch(`/api/runs/${id}`, { cache: "no-store" });
-    if (!response.ok) {
-      throw new Error("Could not load run");
+    const reconnecting = "Reconnecting to run…";
+    function notePollFailure(message: string, fatal: boolean) {
+      if (fatal) {
+        pollFailCount.current = 3;
+        setError(message);
+        return;
+      }
+      pollFailCount.current += 1;
+      setError(pollFailCount.current >= 3 ? message : reconnecting);
     }
-    const data = (await response.json()) as Run;
-    setRun(data);
-    return data;
+
+    try {
+      const response = await fetch(`/api/runs/${id}`, { cache: "no-store" });
+      const data = (await response.json()) as Run & { error?: string };
+      if (!response.ok) {
+        const message = data.error ?? "Could not load run";
+        const fatal = response.status === 401 || response.status === 403 || response.status === 404;
+        notePollFailure(message, fatal);
+        return null;
+      }
+      pollFailCount.current = 0;
+      setError((current) =>
+        current === reconnecting || current === "Could not load run" || current === "Poll failed" ? null : current,
+      );
+      setRun(data);
+      return data;
+    } catch {
+      notePollFailure("Could not load run", false);
+      return null;
+    }
   }, []);
 
+  const selectedRunId =
+    selection?.kind === "run" || selection?.kind === "step" ? selection.runId : null;
+
   useEffect(() => {
-    if (!selection || (selection.kind !== "run" && selection.kind !== "step")) {
+    pollFailCount.current = 0;
+  }, [selectedRunId]);
+
+  useEffect(() => {
+    if (!selectedRunId) {
       return;
     }
-    void poll(selection.runId).catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : "Could not load run");
-    });
-  }, [selection, poll]);
+    void poll(selectedRunId);
+  }, [selection, poll, selectedRunId]);
 
   const runId = run?.id;
   const runStatus = run?.status;
@@ -750,9 +779,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       return;
     }
     const timer = window.setInterval(() => {
-      void poll(runId).catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : "Poll failed");
-      });
+      void poll(runId);
     }, 1000);
     return () => window.clearInterval(timer);
   }, [runId, runStatus, poll]);

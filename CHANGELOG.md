@@ -17,6 +17,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- **Run poll** — a failed live-run GET retries and shows **Reconnecting to run…** instead of treating one blip as **Could not load run**; the payload omits `trace` / `specSnapshot`.
+
 - **API tokens** — creating a token no longer 404s (`POST` and `DELETE` share `/api/workspace/tokens`; Clerk no longer `protect()`s `/api`).
 - **Invite route** — `hashInviteToken` is no longer a Route export, so `next build` succeeds.
 - **Run status** — the workbench picks up passed/failed/cancelled without a refresh.

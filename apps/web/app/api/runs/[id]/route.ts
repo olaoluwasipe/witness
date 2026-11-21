@@ -29,10 +29,11 @@ export async function GET(
       ...artifact,
       url: publicObjectUrl(artifact.s3Key),
     }));
+    const { trace: _trace, specSnapshot: _specSnapshot, ...rest } = run;
 
     return NextResponse.json(
       {
-        ...run,
+        ...rest,
         artifacts,
       },
       {
@@ -40,6 +41,11 @@ export async function GET(
       },
     );
   } catch (error) {
-    return accessResponse(error) ?? NextResponse.json({ error: "Could not load run" }, { status: 400 });
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
+    const message = error instanceof Error ? error.message : "Could not load run";
+    return NextResponse.json({ error: message }, { status: 503 });
   }
 }
