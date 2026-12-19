@@ -16,9 +16,16 @@ function hasBearer(request: NextRequest) {
   return request.headers.get("authorization")?.toLowerCase().startsWith("bearer ") ?? false;
 }
 
+/** Headers token auth reads to refuse deletes and log writes; always overwritten here, never trusted from the client. */
+const TOKEN_METHOD_HEADER = "x-witness-method";
+const TOKEN_PATH_HEADER = "x-witness-path";
+
 export default function middleware(request: NextRequest, event: NextFetchEvent) {
   if (isAuthBypass() || hasBearer(request)) {
-    return NextResponse.next();
+    const forwarded = new Headers(request.headers);
+    forwarded.set(TOKEN_METHOD_HEADER, request.method);
+    forwarded.set(TOKEN_PATH_HEADER, request.nextUrl.pathname);
+    return NextResponse.next({ request: { headers: forwarded } });
   }
   return clerkMiddleware(async (auth, req) => {
     if (!isPublic(req)) {

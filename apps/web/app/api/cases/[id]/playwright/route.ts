@@ -19,6 +19,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       product: testCase.target?.name ?? testCase.title,
       baseUrl: testCase.target?.baseUrl ?? null,
       logins: parseLoginCatalog(testCase.target?.loginRecipe),
+      viewports: testCase.target?.viewport,
       cases: [{ title: testCase.title, spec: spec.data }],
     });
     return new Response(source, {

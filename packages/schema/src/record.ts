@@ -56,6 +56,8 @@ export type RecordedElement = {
   testId: string | null;
   /** For a select: its options' labels. */
   options?: string[];
+  /** aria-haspopup, for buttons that open a list of options. */
+  popup?: string | null;
   /** Current value of a field (after typing). */
   value?: string | null;
   /** Visible text at the point, for checks. */
@@ -99,6 +101,15 @@ export function recordedKind(element: RecordedElement): TargetKind | undefined {
   // The button kind also matches menu items.
   if (role === "menuitem") return "button";
   return undefined;
+}
+
+/**
+ * A dropdown drawn by the page (not a native <select>): clicking it opens a list in the page,
+ * and the option clicked next becomes a `choose` step.
+ */
+export function opensOptionList(element: RecordedElement) {
+  if (element.tag === "select") return false;
+  return element.role === "combobox" || element.role === "listbox" || element.popup === "listbox";
 }
 
 /** Whether typing goes into this element: the worker records `set` steps for these. */

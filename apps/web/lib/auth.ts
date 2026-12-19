@@ -74,6 +74,8 @@ export async function requireAccess(options: { minRole?: Role } = {}): Promise<A
 }
 
 const TOKEN_TOUCH_MS = 5 * 60 * 1000;
+/** Token write events older than this are pruned. */
+const TOKEN_EVENT_KEEP_MS = 90 * 24 * 60 * 60_000;
 
 async function accessFromBearer(): Promise<Access | null> {
   const authorization = (await headers()).get("authorization");
@@ -92,8 +94,32 @@ async function accessFromBearer(): Promise<Access | null> {
   if (!token) {
     throw new AccessError(401, "Invalid API token");
   }
-  // CI polls suite runs in a loop; record use at most every few minutes, not on every call.
   const now = new Date();
+  if (token.expiresAt && token.expiresAt <= now) {
+    throw new AccessError(401, "API token expired. Create a new one on Members.");
+  }
+  const requestHeaders = await headers();
+  const method = (requestHeaders.get("x-witness-method") ?? "").toUpperCase();
+  const path = requestHeaders.get("x-witness-path") ?? "";
+  if (!method) {
+    // The middleware always sets these; without them we can't tell a delete from a read.
+    throw new AccessError(403, "API token request could not be checked");
+  }
+  if (method === "DELETE") {
+    throw new AccessError(403, "API tokens can't delete. Do it from Witness while signed in.");
+  }
+  if (method !== "GET" && method !== "HEAD") {
+    // Writes are rare next to CI's polling GETs; keep each one so admins can see what a token changed.
+    await prisma.apiTokenEvent
+      .create({ data: { tokenId: token.id, method, path: path.slice(0, 500) } })
+      .catch(() => undefined);
+    if (Math.random() < 0.02) {
+      await prisma.apiTokenEvent
+        .deleteMany({ where: { createdAt: { lt: new Date(now.getTime() - TOKEN_EVENT_KEEP_MS) } } })
+        .catch(() => undefined);
+    }
+  }
+  // CI polls suite runs in a loop; record use at most every few minutes, not on every call.
   if (!token.lastUsedAt || now.getTime() - token.lastUsedAt.getTime() > TOKEN_TOUCH_MS) {
     await prisma.apiToken
       .update({ where: { id: token.id }, data: { lastUsedAt: now } })

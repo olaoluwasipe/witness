@@ -143,10 +143,25 @@ model ApiToken {
   tokenHash   String     @unique
   prefix      String
   lastUsedAt  DateTime?
+  /// Null: never expires (tokens made before expiry existed).
+  expiresAt   DateTime?
   createdAt   DateTime   @default(now())
   suiteRuns   SuiteRun[]
+  events      ApiTokenEvent[]
 
   @@index([workspaceId])
+}
+
+/// A write request (not GET/HEAD) made with an API token: what CI changed, and when.
+model ApiTokenEvent {
+  id        String   @id @default(uuid())
+  tokenId   String
+  token     ApiToken @relation(fields: [tokenId], references: [id], onDelete: Cascade)
+  method    String
+  path      String
+  createdAt DateTime @default(now())
+
+  @@index([tokenId, createdAt])
 }
 
 model SuiteRun {

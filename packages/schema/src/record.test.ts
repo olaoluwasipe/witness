@@ -1,14 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  applyRecordEvents,
-  clickStep,
-  recordCommandSchema,
-  recordedKind,
-  recordedStepLabel,
-  setStep,
-  shouldReplaceLast,
-  type RecordedElement,
-} from "./record";
+import { applyRecordEvents, clickStep, opensOptionList, recordCommandSchema, recordedKind, recordedStepLabel, setStep, shouldReplaceLast, type RecordedElement } from "./record";
 
 const el = (over: Partial<RecordedElement>): RecordedElement => ({
   tag: "div",
@@ -63,5 +54,14 @@ describe("recording", () => {
     expect(recordCommandSchema.safeParse({ type: "click", x: 2, y: 0 }).success).toBe(false);
     expect(recordCommandSchema.safeParse({ type: "press", key: "F12" }).success).toBe(false);
     expect(recordCommandSchema.safeParse({ type: "eval", code: "x" }).success).toBe(false);
+  });
+
+  it("treats page-drawn dropdowns, not native selects, as option lists", () => {
+    const el = (over: object) => ({ tag: "div", role: null, inputType: null, name: "Team size", testId: null, ...over });
+    expect(opensOptionList(el({ role: "combobox" }))).toBe(true);
+    expect(opensOptionList(el({ tag: "button", popup: "listbox" }))).toBe(true);
+    expect(opensOptionList(el({ role: "listbox" }))).toBe(true);
+    expect(opensOptionList(el({ tag: "select", role: "combobox" }))).toBe(false);
+    expect(opensOptionList(el({ tag: "button", popup: "menu" }))).toBe(false);
   });
 });

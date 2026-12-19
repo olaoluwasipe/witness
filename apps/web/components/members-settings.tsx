@@ -6,7 +6,34 @@ import { UserMenu } from "@/components/user-menu";
 
 type Member = { userId: string; email: string; name: string | null; role: string };
 type Invite = { id: string; email: string; role: string; expiresAt: string };
-type ApiToken = { id: string; name: string; prefix: string; lastUsedAt: string | null; createdAt: string };
+type ApiToken = {
+  id: string;
+  name: string;
+  prefix: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  createdAt: string;
+  recentWrites: Array<{ method: string; path: string; at: string }>;
+};
+
+const TOKEN_EXPIRY = [
+  { label: "30 days", value: 30 },
+  { label: "90 days", value: 90 },
+  { label: "1 year", value: 365 },
+  { label: "Never", value: null },
+] as const;
+
+function shortDate(value: string) {
+  return new Date(value).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function tokenStatus(token: ApiToken) {
+  const used = token.lastUsedAt ? `last used ${shortDate(token.lastUsedAt)}` : "never used";
+  if (!token.expiresAt) return `${used} · never expires`;
+  return new Date(token.expiresAt) <= new Date()
+    ? `${used} · expired ${shortDate(token.expiresAt)}`
+    : `${used} · expires ${shortDate(token.expiresAt)}`;
+}
 
 export function MembersSettings({ clerk }: { clerk: boolean }) {
   const [role, setRole] = useState("viewer");
@@ -15,6 +42,7 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
   const [invites, setInvites] = useState<Invite[]>([]);
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [tokenName, setTokenName] = useState("CI");
+  const [tokenExpiry, setTokenExpiry] = useState<number | null>(90);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("member");
@@ -124,7 +152,7 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
       const response = await fetch("/api/workspace/tokens", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: tokenName }),
+        body: JSON.stringify({ name: tokenName, expiresInDays: tokenExpiry }),
       });
       const data = (await response.json()) as { error?: string; token?: string };
       if (!response.ok) {
@@ -283,7 +311,7 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
             <section>
               <h2 className="text-xs font-semibold tracking-wider text-zinc-500 uppercase">API tokens</h2>
               <p className="mt-2 text-xs text-zinc-500">
-                For CI and git hooks. A token can run cases as a member. Clerk stays for people.
+                For CI and git hooks. A token can run and update cases as a member, but can&apos;t delete anything. Clerk stays for people.
               </p>
               <form
                 className="mt-3 flex flex-wrap items-end gap-2"
@@ -300,6 +328,20 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
                     onChange={(event) => setTokenName(event.target.value)}
                     className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100"
                   />
+                </label>
+                <label className="flex flex-col gap-1 text-xs text-zinc-500">
+                  Expires
+                  <select
+                    value={tokenExpiry === null ? "never" : String(tokenExpiry)}
+                    onChange={(event) => setTokenExpiry(event.target.value === "never" ? null : Number(event.target.value))}
+                    className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-sm text-zinc-100"
+                  >
+                    {TOKEN_EXPIRY.map((option) => (
+                      <option key={option.label} value={option.value === null ? "never" : String(option.value)}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
                 </label>
                 <button
                   type="submit"
@@ -319,10 +361,23 @@ export function MembersSettings({ clerk }: { clerk: boolean }) {
                   <li className="py-3 text-xs text-zinc-500">No tokens yet.</li>
                 ) : (
                   tokens.map((token) => (
-                    <li key={token.id} className="flex items-center justify-between gap-3 py-3">
-                      <span>
+                    <li key={token.id} className="flex items-start justify-between gap-3 py-3">
+                      <span className="min-w-0">
                         <span className="block text-sm text-zinc-100">{token.name}</span>
                         <span className="font-mono text-xs text-zinc-500">{token.prefix}…</span>
+                        <span className="block text-[11px] text-zinc-500">{tokenStatus(token)}</span>
+                        {token.recentWrites.length > 0 ? (
+                          <details className="mt-1 text-[11px] text-zinc-500">
+                            <summary className="cursor-pointer hover:text-zinc-300">Recent changes</summary>
+                            <ul className="mt-1 space-y-0.5 font-mono">
+                              {token.recentWrites.map((write, index) => (
+                                <li key={`${write.at}-${index}`} className="truncate">
+                                  {new Date(write.at).toLocaleString()} {write.method} {write.path}
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        ) : null}
                       </span>
                       <button
                         type="button"

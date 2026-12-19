@@ -6,6 +6,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Token expiry and activity** — new API tokens expire after 30 days, 90 days (default), 1 year, or never; expired tokens get 401. Members shows each token's last use, expiry, and its last 10 write requests (`ApiToken.expiresAt`, `ApiTokenEvent`; migration `20261220090000_api_token_expiry_events`).
+- **Viewports in Playwright exports** — exported files run at the product's default viewport, with cases set to another viewport (a size or a device such as iPhone 13) grouped under `test.describe("On …")`.
 - **Record file uploads** — a click that opens a file picker in the recorder lists the product's test files; picking one records an upload step, named after the file input or, when the input is hidden, the button that opens it.
 - **Signed-in cases in Playwright exports** — cases that use a saved login export inside `test.describe("Signed in as …")`, signing in once per worker the way Witness does, with the username and password read from `WITNESS_<LOGIN>_USERNAME` / `_PASSWORD` (stored sessions from `WITNESS_<LOGIN>_STORAGE_STATE`). Uploads export too, from `./files`.
 - **Re-record from a step** — when a case breaks because the page changed, **Re-record from this step** under the failing step in **Errors** (or **Re-record** in the header) replays the steps before it in the recorder, then hands you the browser to record the rest. **Save changes** replaces that step and those after it and rewrites the English; **After the last step** adds to the end. A kept step that fails on replay hands over at that step with the reason.
@@ -30,7 +32,7 @@ All notable changes to WitnessAI are documented here.
 - **Count checks count visible elements only** — an element-count expect or guard no longer counts hidden elements, so "0 Delete buttons" passes when the button is only hidden. A case that relied on counting hidden elements now sees fewer.
 - **File steps can target a button** — when no labelled file input matches, a file step clicks the element with that name and gives the file to the picker it opens.
 - **Settings menu** — Base URL, Slack, Files, Cursor, and Viewport moved from the header into one **Settings** menu; Login and Schedules stay in the bar, so the header no longer overlaps on narrower screens.
-- **API tokens can't delete all cases** — `DELETE /api/targets/:id/cases` with a token answers 403; it needs a signed-in member.
+- **API tokens can't delete anything** — any `DELETE` with a token answers 403 (products, cases, a single case, files, share links…); deleting needs a signed-in person.
 - **CI on Node 24 actions** — `actions/checkout@v7`, `pnpm/action-setup@v6`, and `actions/setup-node@v7` (Node 22 for the build), replacing the Node 20 action versions GitHub is retiring.
 - `GET` and `PATCH /api/targets/:id` no longer include the product's cases; use `GET /api/targets/:id/cases` and `GET /api/cases/:id`.
 - **Workbench split into modules** — the 3,300-line `components/workbench.tsx` is now `components/workbench/`: explorer, case pane, run view, product settings, helpers, and hooks for product data, filters, and run polling. Behaviour is unchanged.
@@ -64,6 +66,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- The recorder treated dropdowns drawn by the page (`role="combobox"` and similar) like a native select: it showed an empty option list and never opened the menu. They now open in the page, and the option clicked records a `choose` step.
 - The workbench header no longer wraps or overlaps on narrower windows: product settings sit in one **Settings** menu, and the breadcrumb shortens first.
 - The setup guide on a new product counted a case as "not run" until a run passed, so a product whose first run failed stayed on the guide instead of opening the case. It now steps aside once any case has run.
 - The closed **Errors** drawer could show at the edge of the run pane without taking clicks; the run pane now clips it.

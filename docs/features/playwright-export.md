@@ -12,7 +12,8 @@ The file:
 - Never writes secret values. A secret step reads an environment variable named after its field (`WITNESS_PASSWORD`), listed at the top of the file.
 - Signs in like Witness. Cases that use a saved login are grouped under `test.describe("Signed in as …")`; a username-and-password login signs in once per worker with the same field and button fallbacks as Witness and reuses the session. The login URL and any selectors are written; the username and password come from `WITNESS_<LOGIN>_USERNAME` and `WITNESS_<LOGIN>_PASSWORD`. A stored-session login reads a session file path from `WITNESS_<LOGIN>_STORAGE_STATE` (make one with `npx playwright codegen --save-storage`).
 - Uploads files from `./files` (listed at the top), into the labelled file input or through the picker a button opens.
-- Notes what it can't set up: a case's viewport, its fixtures, and a saved login the product doesn't have.
+- Runs each case at its viewport: the product's default for the file, and a `test.describe("On iPhone 13")` (combined with any login) for cases set to another. Named devices use Playwright's device settings in Chromium, as Witness does.
+- Notes what it can't set up: a case's fixtures, and a saved login or viewport the product doesn't have.
 
 Only the helpers a file uses are included.
 
@@ -32,6 +33,8 @@ API (viewers): `GET /api/cases/:id/playwright` and `GET /api/targets/:id/playwri
 `pnpm test` covers locators per kind, branches, guards, waits, secrets kept out, expects, helpers included only when used, and unique test titles. Run with Playwright's own test runner against a local form: a case with a secret password, a dropdown, and a checkbox, plus a case with a branch, an `unless` guard, a bare submit, a wait, and URL and count checks, both passed, as they do in Witness. With the button renamed, both failed.
 
 Saved logins: a case signed in as "ada" (username and password) and a public case exported together; with the right `WITNESS_ADA_*` values both passed, no credentials were in the file, and with a wrong password the signed-in test failed with "Signing in at …/login didn't leave the login page". Uploads: a case uploading into a labelled input and through an "Attach receipt" button passed.
+
+Viewports: cases at the product's 1280×720 default, a custom 600×700, and iPhone 13 checked the page's own width (1280, 600, 390) and whether it saw a mobile browser; all three passed in Witness and in the export.
 
 ## Known gaps
 

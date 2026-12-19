@@ -20,6 +20,7 @@ import {
   recordSessionKey,
   resolveLoginPersona,
   resolveRunViewport,
+  opensOptionList,
   setStep,
   shouldUseSavedLogin,
   slackReason,
@@ -95,6 +96,7 @@ const INSPECT = String.raw`(function (arg) {
     name: nameOf(target) || (target !== picked ? nameOf(picked) : null),
     testId: target.getAttribute("data-testid") || target.getAttribute("data-test") || null,
     options: tag === "select" ? Array.prototype.map.call(target.options, function (o) { return clean(o.text); }) : undefined,
+    popup: target.getAttribute("aria-haspopup"),
     value: "value" in target ? String(target.value) : null,
     text: text && text.length <= 120 ? text : null
   };
@@ -139,6 +141,8 @@ class Recording {
   private upload: { target: string } | null = null;
   private focused: { element: RecordedElement; target: string } | null = null;
   private openSelect: { target: string } | null = null;
+  /** A page-drawn dropdown the last click opened; the next click on an option records `choose`. */
+  private openList: { target: string; kind: TargetKind | undefined } | null = null;
   private lastUrl = "";
 
   constructor(
@@ -276,7 +280,26 @@ class Recording {
           return;
         }
         const named = await this.nameTarget(element);
-        if (recordedKind(element) === "select") {
+        const list = this.openList;
+        this.openList = null;
+        if (list) {
+          if (element.role === "option" && element.name) {
+            await this.page.mouse.click(at.x, at.y);
+            await this.record({ intent: "choose", target: list.target, value: element.name });
+            await this.settle();
+            return;
+          }
+          // The list was opened but nothing in it was picked: keep the click that opened it.
+          await this.record({ intent: "click", target: list.target, ...(list.kind ? { as: list.kind } : {}) });
+        }
+        if (opensOptionList(element) && named.target) {
+          await this.page.mouse.click(at.x, at.y);
+          this.focused = null;
+          this.openList = { target: named.target, kind: element.tag === "button" || element.role === "button" ? "button" : undefined };
+          await this.settle();
+          return;
+        }
+        if (element.tag === "select") {
           // A native select's menu isn't part of the streamed page; the workbench shows the options.
           if (named.target) {
             this.openSelect = { target: named.target };

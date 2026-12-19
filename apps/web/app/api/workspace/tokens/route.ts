@@ -10,7 +10,12 @@ export const dynamic = "force-dynamic";
 
 const createSchema = z.object({
   name: z.string().trim().min(1, "Name the token").max(80),
+  /** Days until the token stops working; null never expires. */
+  expiresInDays: z.union([z.literal(30), z.literal(90), z.literal(365), z.null()]).default(90),
 });
+
+/** Write requests shown per token on Members. */
+const RECENT_EVENTS = 10;
 
 const revokeSchema = z.object({
   id: z.string().min(1),
@@ -21,14 +26,18 @@ function serializeToken(token: {
   name: string;
   prefix: string;
   lastUsedAt: Date | null;
+  expiresAt: Date | null;
   createdAt: Date;
+  events?: Array<{ method: string; path: string; createdAt: Date }>;
 }) {
   return {
     id: token.id,
     name: token.name,
     prefix: token.prefix,
     lastUsedAt: token.lastUsedAt,
+    expiresAt: token.expiresAt,
     createdAt: token.createdAt,
+    recentWrites: (token.events ?? []).map((event) => ({ method: event.method, path: event.path, at: event.createdAt })),
   };
 }
 
@@ -38,6 +47,9 @@ export async function GET() {
     const tokens = await prisma.apiToken.findMany({
       where: { workspaceId: access.workspace.id },
       orderBy: { createdAt: "desc" },
+      include: {
+        events: { orderBy: { createdAt: "desc" }, take: RECENT_EVENTS, select: { method: true, path: true, createdAt: true } },
+      },
     });
     return NextResponse.json({ tokens: tokens.map(serializeToken) });
   } catch (error) {
@@ -57,6 +69,7 @@ export async function POST(request: Request) {
         name: body.name,
         tokenHash: minted.tokenHash,
         prefix: minted.prefix,
+        expiresAt: body.expiresInDays === null ? null : new Date(Date.now() + body.expiresInDays * 24 * 60 * 60_000),
       },
     });
     return NextResponse.json({

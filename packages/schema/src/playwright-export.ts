@@ -1,5 +1,6 @@
 import { activeGuard, isBranchStep, type CaseSpec, type CaseSpecActionStep, type CaseSpecStep, type StepGuard } from "./case-spec";
 import { targetKindDef, type TargetKind } from "./target-kind";
+import { resolveRunViewport, type ViewportItem } from "./viewport";
 import { personaSlug, resolveLoginPersona, shouldUseSavedLogin, type LoginCatalog, type LoginRecipe } from "./login-recipe";
 
 /**
@@ -15,10 +16,14 @@ export type PlaywrightExportInput = {
   cases: PlaywrightExportCase[];
   /** The product's saved logins. Only URLs and selectors are written; usernames and passwords come from env. */
   logins?: LoginCatalog;
+  /** The product's viewport catalog (Target.viewport); cases run at the same size as in Witness. */
+  viewports?: unknown;
 };
 
 type Ctx = {
   helpers: Set<string>;
+  /** Playwright device names a viewport uses. */
+  devices: Set<string>;
   secrets: Map<string, string>;
   files: Set<string>;
   notes: Set<string>;
@@ -367,7 +372,10 @@ async function shows(target: Locator, value: string) {
 }`,
 };
 
-function caseBlock(entry: PlaywrightExportCase & { unresolvedLogin?: string }, ctx: Ctx): string[] {
+function caseBlock(
+  entry: PlaywrightExportCase & { unresolvedLogin?: string; unresolvedViewport?: string },
+  ctx: Ctx,
+): string[] {
   const local: Ctx = { ...ctx, responses: false };
   const body = stepLines(entry.spec.steps, local);
   const expects = entry.spec.expects.flatMap((check) => expectation(check, local));
@@ -378,8 +386,8 @@ function caseBlock(entry: PlaywrightExportCase & { unresolvedLogin?: string }, c
   if (entry.unresolvedLogin) {
     lines.push(`// Witness signs in as "${entry.unresolvedLogin}" for this case, but the product has no saved login by that name.`);
   }
-  if (setup?.viewport?.trim()) {
-    lines.push(`// Witness runs this at the "${setup.viewport.trim()}" viewport.`);
+  if (entry.unresolvedViewport) {
+    lines.push(`// Witness runs this at the "${entry.unresolvedViewport}" viewport, which the product no longer has.`);
   }
   for (const fixture of setup?.fixtures ?? []) {
     lines.push(`// Assumes: ${fixture.label || fixture.kind}`);
@@ -431,11 +439,33 @@ function loginSetup(name: string, recipe: LoginRecipe, ctx: Ctx): { declare: str
   };
 }
 
+/** `test.use` options for a viewport, as Witness opens the browser for it (always Chromium). */
+function viewportUse(item: ViewportItem, ctx: Ctx): string {
+  if (item.playwrightDevice) {
+    ctx.devices.add(item.playwrightDevice);
+    return deviceConstant(item.playwrightDevice);
+  }
+  const parts = [`viewport: { width: ${item.width}, height: ${item.height} }`];
+  if (item.isMobile !== undefined) parts.push(`isMobile: ${item.isMobile}`);
+  if (item.hasTouch !== undefined) parts.push(`hasTouch: ${item.hasTouch}`);
+  if (item.deviceScaleFactor !== undefined) parts.push(`deviceScaleFactor: ${item.deviceScaleFactor}`);
+  if (item.userAgent) parts.push(`userAgent: ${str(item.userAgent)}`);
+  return `{ ${parts.join(", ")} }`;
+}
+
+function deviceConstant(device: string) {
+  return device.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "") || "DEVICE";
+}
+
 export function playwrightSpec(input: PlaywrightExportInput): string {
-  const ctx: Ctx = { helpers: new Set(), secrets: new Map(), files: new Set(), notes: new Set(), responses: false };
+  const ctx: Ctx = { helpers: new Set(), devices: new Set(), secrets: new Map(), files: new Set(), notes: new Set(), responses: false };
+  const productViewport = resolveRunViewport(input.viewports);
   // Playwright refuses two tests with the same title in one file.
   const used = new Map<string, number>();
-  const groups = new Map<string, { name: string; recipe: LoginRecipe | null; tests: string[] }>();
+  const groups = new Map<
+    string,
+    { name: string; recipe: LoginRecipe | null; viewport: ViewportItem | null; tests: string[] }
+  >();
   for (const entry of input.cases) {
     const count = (used.get(entry.title) ?? 0) + 1;
     used.set(entry.title, count);
@@ -444,23 +474,44 @@ export function playwrightSpec(input: PlaywrightExportInput): string {
     const login = shouldUseSavedLogin(setup) ? resolveLoginPersona(input.logins ?? { personas: [] }, setup) : null;
     const unresolvedLogin =
       shouldUseSavedLogin(setup) && !login ? setup?.persona?.trim() || "the saved login" : undefined;
-    const key = login ? personaSlug(login.name) : "";
-    const group = groups.get(key) ?? { name: login?.name ?? "", recipe: login?.recipe ?? null, tests: [] };
-    group.tests.push(caseBlock({ ...entry, title, unresolvedLogin }, ctx).join("\n"));
+    let viewport: ViewportItem | null = null;
+    let unresolvedViewport: string | undefined;
+    if (setup?.viewport?.trim()) {
+      try {
+        const item = resolveRunViewport(input.viewports, setup.viewport);
+        viewport = item.slug === productViewport.slug ? null : item;
+      } catch {
+        unresolvedViewport = setup.viewport.trim();
+      }
+    }
+    const key = `${login ? personaSlug(login.name) : ""}|${viewport?.slug ?? ""}`;
+    const group = groups.get(key) ?? { name: login?.name ?? "", recipe: login?.recipe ?? null, viewport, tests: [] };
+    group.tests.push(caseBlock({ ...entry, title, unresolvedLogin, unresolvedViewport }, ctx).join("\n"));
     groups.set(key, group);
   }
   const declarations: string[] = [];
   const blocks: string[] = [];
   for (const group of groups.values()) {
-    if (!group.recipe) {
+    if (!group.recipe && !group.viewport) {
       blocks.push(...group.tests);
       continue;
     }
-    const setup = loginSetup(group.name, group.recipe, ctx);
-    if (setup.declare) declarations.push(setup.declare);
-    const inner = [setup.use, "", group.tests.join("\n\n")].join("\n").split("\n");
-    blocks.push([`test.describe(${str(`Signed in as ${group.name}`)}, () => {`, ...indent(inner), `});`].join("\n"));
+    const uses: string[] = [];
+    const titles: string[] = [];
+    if (group.recipe) {
+      const setup = loginSetup(group.name, group.recipe, ctx);
+      if (setup.declare && !declarations.includes(setup.declare)) declarations.push(setup.declare);
+      uses.push(setup.use);
+      titles.push(`Signed in as ${group.name}`);
+    }
+    if (group.viewport) {
+      uses.push(`test.use(${viewportUse(group.viewport, ctx)});`);
+      titles.push(`On ${group.viewport.name}`);
+    }
+    const inner = [...uses, "", group.tests.join("\n\n")].join("\n").split("\n");
+    blocks.push([`test.describe(${str(titles.join(", "))}, () => {`, ...indent(inner), `});`].join("\n"));
   }
+  const productUse = viewportUse(productViewport, ctx);
   const header = [`// Exported from Witness: ${input.product}`, `// Run: npx playwright test <this file>   (set BASE_URL to test another environment)`];
   if (ctx.secrets.size > 0) {
     header.push(`// Secrets are read from the environment: ${[...ctx.secrets.keys()].join(", ")}`);
@@ -474,6 +525,7 @@ export function playwrightSpec(input: PlaywrightExportInput): string {
   const imports = [
     "test",
     "expect",
+    ...(ctx.devices.size > 0 ? ["devices"] : []),
     ...(ctx.helpers.has("signIn") ? ["type Browser", "type BrowserContext"] : []),
     ...(ctx.helpers.size > 0 ? ["type Locator", "type Page"] : []),
   ];
@@ -483,7 +535,20 @@ export function playwrightSpec(input: PlaywrightExportInput): string {
   const parts = [
     header.join("\n"),
     `import { ${imports.join(", ")} } from "@playwright/test";`,
-    `const BASE_URL = process.env.BASE_URL ?? ${str(input.baseUrl ?? "http://localhost:3000")};\n\ntest.use({ baseURL: BASE_URL });`,
+    `const BASE_URL = process.env.BASE_URL ?? ${str(input.baseUrl ?? "http://localhost:3000")};`,
+    ...(ctx.devices.size > 0
+      ? [
+          [
+            "// Witness runs every device in Chromium, so these drop the device's own browser.",
+            ...[...ctx.devices].map(
+              (device) => `const { defaultBrowserType: _${deviceConstant(device).toLowerCase()}, ...${deviceConstant(device)} } = devices[${str(device)}];`,
+            ),
+          ].join("\n"),
+        ]
+      : []),
+    productUse.startsWith("{ ")
+      ? `test.use({ baseURL: BASE_URL, ${productUse.slice(2)});`
+      : `test.use({ ...${productUse}, baseURL: BASE_URL });`,
     ...declarations,
     ...blocks,
     ...helpers,

@@ -31,7 +31,7 @@ describe("playwright export", () => {
 
   it("writes runnable steps with Witness-style locators", () => {
     expect(out).toContain('import { test, expect, type Locator, type Page } from "@playwright/test";');
-    expect(out).toContain('const BASE_URL = process.env.BASE_URL ?? "https://staging.acme.test";\n\ntest.use({ baseURL: BASE_URL });');
+    expect(out).toContain('const BASE_URL = process.env.BASE_URL ?? "https://staging.acme.test";\n\ntest.use({ baseURL: BASE_URL, viewport: { width: 1440, height: 900 } });');
     expect(out).toContain('await page.goto("/");');
     expect(out).toContain('await field(page, "Full name").first().fill("Ada \\"Countess\\" Lovelace");');
     expect(out).toContain('await choose(page, field(page, "Team size").first(), "11-50");');
@@ -87,6 +87,38 @@ describe("playwright export", () => {
     expect(file).toMatch(/^test\("Pricing"/m);
     expect(file).toContain("WITNESS_ADA_USERNAME, WITNESS_ADA_PASSWORD, WITNESS_OPS_STORAGE_STATE");
     expect(file).toContain("type Browser, type BrowserContext");
+  });
+
+  it("runs each case at its viewport, grouped with its login", () => {
+    const viewports = {
+      active: "laptop",
+      items: [
+        { slug: "laptop", name: "Laptop", group: "desktop", width: 1280, height: 720 },
+        { slug: "iphone-13", name: "iPhone 13", group: "phone", width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 3, playwrightDevice: "iPhone 13" },
+        { slug: "fold", name: "Fold", group: "fold", width: 374, height: 832, isMobile: true, userAgent: "UA" },
+      ],
+    };
+    const base = { version: "1", title: "X", steps: [{ id: "s1", intent: "navigate", route: "/" }] };
+    const at = (viewport?: string) => caseSpecSchema.parse({ ...base, setup: viewport ? { viewport } : {} });
+    const file = playwrightSpec({
+      product: "Acme",
+      baseUrl: null,
+      viewports,
+      cases: [
+        { title: "Default", spec: at() },
+        { title: "Laptop named", spec: at("laptop") },
+        { title: "Phone", spec: at("iphone-13") },
+        { title: "Fold", spec: at("Fold") },
+        { title: "Gone", spec: at("watch") },
+      ],
+    });
+    expect(file).toContain("test.use({ baseURL: BASE_URL, viewport: { width: 1280, height: 720 } });");
+    expect(file).toContain('import { test, expect, devices } from "@playwright/test";');
+    expect(file).toContain('const { defaultBrowserType: _iphone_13, ...IPHONE_13 } = devices["iPhone 13"];');
+    expect(file).toContain('test.describe("On iPhone 13", () => {\n  test.use(IPHONE_13);');
+    expect(file).toContain('test.use({ viewport: { width: 374, height: 832 }, isMobile: true, userAgent: "UA" });');
+    expect(file).toMatch(/^test\("Laptop named"/m);
+    expect(file).toContain('the "watch" viewport, which the product no longer has');
   });
 
   it("names files from titles", () => {
