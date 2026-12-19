@@ -31,7 +31,7 @@ export async function GET(
         url: await presignGet(artifact.s3Key),
       })),
     );
-    const { trace: _trace, specSnapshot: _specSnapshot, ...rest } = run;
+    const { specSnapshot: _specSnapshot, ...rest } = run;
 
     return NextResponse.json(
       {

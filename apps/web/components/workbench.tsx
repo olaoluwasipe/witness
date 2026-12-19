@@ -40,6 +40,7 @@ type Product = {
   loginRecipe: RedactedLoginCatalog | null;
   viewport: ViewportCatalog;
   showCursor: boolean;
+  folderOrder?: string[];
   cases: ProductCase[];
   role?: string;
   canRun?: boolean;
@@ -263,22 +264,19 @@ function uniqueFolderNames(cases: ProductCase[]) {
 const CASE_MIME = "application/x-witness-case";
 const FOLDER_MIME = "application/x-witness-folder";
 
-function folderOrderStorageKey(productId: string) {
+// Before folder order was saved on the product, each browser kept its own copy here.
+function legacyFolderOrderKey(productId: string) {
   return `witnessai.folderOrder.${productId}`;
 }
 
-function readFolderOrder(productId: string): string[] {
+function readLegacyFolderOrder(productId: string): string[] {
   try {
-    const raw = window.localStorage.getItem(folderOrderStorageKey(productId));
+    const raw = window.localStorage.getItem(legacyFolderOrderKey(productId));
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
   } catch {
     return [];
   }
-}
-
-function writeFolderOrder(productId: string, order: string[]) {
-  window.localStorage.setItem(folderOrderStorageKey(productId), JSON.stringify(order));
 }
 
 function orderFolderNames(names: string[], order: string[]) {
@@ -565,6 +563,21 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   const fileRef = useRef<HTMLInputElement>(null);
   const pollFailCount = useRef(0);
 
+  const saveFolderOrder = useCallback(
+    async (order: string[]) => {
+      const response = await fetch(`/api/targets/${productId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folderOrder: order }),
+      });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error ?? "Could not save the folder order");
+      }
+    },
+    [productId],
+  );
+
   const loadProduct = useCallback(async () => {
     const response = await fetch(`/api/targets/${productId}`, { cache: "no-store" });
     if (response.status === 404) {
@@ -575,8 +588,23 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     }
     const data = (await response.json()) as Product;
     setProduct(data);
+    let order = data.folderOrder ?? [];
+    // One-time move of an order this browser kept locally, if the product has none yet. The
+    // local copy stays until the save lands, so a load that races the save still uses it.
+    const legacy = readLegacyFolderOrder(productId);
+    if (legacy.length > 0) {
+      if (order.length === 0 && data.canEdit) {
+        order = legacy;
+        void saveFolderOrder(legacy)
+          .then(() => window.localStorage.removeItem(legacyFolderOrderKey(productId)))
+          .catch(() => undefined);
+      } else {
+        window.localStorage.removeItem(legacyFolderOrderKey(productId));
+      }
+    }
+    setFolderOrder(order);
     return data;
-  }, [productId]);
+  }, [productId, saveFolderOrder]);
 
   /**
    * Refresh run summaries for a few cases (run dots, run lists, batch progress) without
@@ -640,7 +668,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   }, [loadProduct, loadTestFiles, productId]);
 
   useEffect(() => {
-    setFolderOrder(readFolderOrder(productId));
+    setFolderOrder([]);
     setFiltersOpen(false);
     draggingRef.current = null;
     setDragging(null);
@@ -1190,8 +1218,12 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   }
 
   function persistFolderOrder(order: string[]) {
+    const previous = folderOrder;
     setFolderOrder(order);
-    writeFolderOrder(productId, order);
+    saveFolderOrder(order).catch((err: unknown) => {
+      setFolderOrder(previous);
+      setError(err instanceof Error ? err.message : "Could not save the folder order");
+    });
   }
 
   function reorderFolder(from: string, to: string) {

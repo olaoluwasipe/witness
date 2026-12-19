@@ -23,6 +23,7 @@ const patchTargetSchema = z.object({
   loginRecipe: z.unknown().optional(),
   showCursor: z.boolean().optional(),
   viewport: z.unknown().optional(),
+  folderOrder: z.array(z.string().trim().min(1).max(200)).max(500).optional(),
 });
 
 export async function GET(
@@ -74,6 +75,16 @@ export async function PATCH(
     const access = await requireTarget(id, "member");
     const existing = access.target;
     const body = patchTargetSchema.parse(await request.json());
+
+    // Dragging a folder saves only its order; answer small instead of re-sending every case.
+    if (body.folderOrder && Object.keys(body).length === 1) {
+      const saved = await prisma.target.update({
+        where: { id },
+        data: { folderOrder: dedupeFolderNames(body.folderOrder) },
+        select: { folderOrder: true },
+      });
+      return NextResponse.json(saved);
+    }
     if ((body.name || body.baseUrl) && !capabilities(access.role).canManage) {
       throw new AccessError(403, "You do not have permission to do that");
     }
@@ -83,6 +94,7 @@ export async function PATCH(
       loginRecipe?: ReturnType<typeof mergeLoginCatalog>;
       showCursor?: boolean;
       viewport?: ReturnType<typeof mergeViewportCatalog>;
+      folderOrder?: string[];
     } = {};
 
     if (body.name) {
@@ -107,6 +119,9 @@ export async function PATCH(
     }
     if (body.viewport !== undefined) {
       data.viewport = mergeViewportCatalog(existing.viewport, body.viewport);
+    }
+    if (body.folderOrder) {
+      data.folderOrder = dedupeFolderNames(body.folderOrder);
     }
 
     const target = await prisma.target.update({
@@ -191,4 +206,17 @@ export async function DELETE(
     const message = error instanceof Error ? error.message : "Could not delete the product";
     return NextResponse.json({ error: message }, { status: 400 });
   }
+}
+
+/** Folder names match case-insensitively in the explorer; keep the first spelling of each. */
+function dedupeFolderNames(names: string[]) {
+  const seen = new Set<string>();
+  return names.filter((name) => {
+    const key = name.toLowerCase();
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
 }

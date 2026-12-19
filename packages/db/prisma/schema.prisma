@@ -107,6 +107,8 @@ model Target {
   selectorPreference Json       @default("[\"data-testid\",\"data-test\",\"data-help\",\"aria\",\"text\"]")
   waitStrategy       String     @default("load")
   showCursor         Boolean    @default(false)
+  /// Explorer folder order, shared by everyone on the product. Folders not listed sort A–Z after it.
+  folderOrder        String[]   @default([])
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
   cases              Case[]
@@ -202,8 +204,6 @@ model Run {
   consoleErrors    Json?
   networkFailures  Json?
   specSnapshot     Json?
-  /// Legacy copy of trace.json. New runs keep the trace only in S3 (Artifact kind trace_json).
-  trace            Json?
   baseUrlOverride  String?
   startedAt        DateTime?
   finishedAt       DateTime?

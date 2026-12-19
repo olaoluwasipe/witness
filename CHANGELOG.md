@@ -12,6 +12,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **Folder order is shared** — dragging folders in the explorer saves the order on the product (`Target.folderOrder`, `PATCH /api/targets/:id` with `folderOrder`), so everyone on the product sees the same order. An order a browser kept locally moves onto the product the first time someone who can edit opens it, if the product has none yet.
 - **Statuses, roles, and artifact kinds are database enums** — `Run.status` and `SuiteRun.status` (`RunStatus`), `Case.status` (`CaseStatus`), `Membership.role` and `Invitation.role` (`Role`), and `Artifact.kind` (`ArtifactKind`) were free text, so a typo such as `"canceled"` was stored silently and the reaper and roll-up never treated it as finished. The migration converts each column in place and aborts without changes if any row holds an unknown value. `apps/web/lib/db-enums.ts` fails `pnpm typecheck` if the app's lists drift from the enums.
 - **Language model calls time out** — after `AI_TIMEOUT_MS` (default 30 s). A timeout, network error, 429, or 5xx (including HTML gateway pages) answers 503 "try again" instead of hanging a paste or CI suite run, or failing with a JSON syntax error.
 - **Saved-login locks renew** — a run holds its login with a 60 s lock renewed every 20 s, so a crashed worker frees that login within a minute instead of 20.
@@ -36,6 +37,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Removed
 
+- `Run.trace` column. Runs keep `trace.json` in S3 only; every older inline copy (204 locally) was checked identical to its S3 object before the drop.
 - `POST /api/runs/hello` (made a run with no case, which the worker could not run; nothing called it), `GET /api/runs/:id/frame` (replaced by the frame stream), and the worker's unused `hello-run.ts`. `/runs/hello` still redirects.
 
 ### Fixed
