@@ -49,6 +49,7 @@ model User {
   invitesSent Invitation[] @relation("InvitedBy")
   apiTokens   ApiToken[]
   suiteRuns   SuiteRun[]
+  runShares   RunShare[]
 }
 
 model Workspace {
@@ -219,6 +220,7 @@ model Run {
   updatedAt        DateTime   @updatedAt
   steps            Step[]
   artifacts        Artifact[]
+  shares           RunShare[]
 
   @@index([suiteRunId])
   @@index([caseId, createdAt(sort: Desc)])
@@ -249,6 +251,24 @@ model Artifact {
   kind        ArtifactKind
   s3Key       String
   contentType String
+
+  @@index([runId])
+}
+
+/// A read-only link to one finished run for people without an account. Only the token's hash is
+/// stored; the link stops working at expiresAt or when revoked.
+model RunShare {
+  id           String    @id @default(uuid())
+  runId        String
+  run          Run       @relation(fields: [runId], references: [id], onDelete: Cascade)
+  tokenHash    String    @unique
+  createdById  String?
+  createdBy    User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  viewCount    Int       @default(0)
+  lastViewedAt DateTime?
+  createdAt    DateTime  @default(now())
 
   @@index([runId])
 }

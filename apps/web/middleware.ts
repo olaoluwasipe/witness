@@ -6,6 +6,8 @@ const isPublic = createRouteMatcher([
   "/sign-in(.*)",
   "/sign-up(.*)",
   "/invite(.*)",
+  // Shared run links: the token in the URL is the access check (lib/run-share.ts).
+  "/share(.*)",
   "/api(.*)",
   "/fixtures(.*)",
 ]);

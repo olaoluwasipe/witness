@@ -16,6 +16,8 @@ const root = fileURLToPath(new URL("../app/api", import.meta.url));
 /** Handlers that are public on purpose: "route/path METHOD" → why. */
 const PUBLIC = {
   "invites/[token] GET": "Invite preview shows the workspace name and email before the invitee signs in.",
+  "share/[token]/thumbnail GET":
+    "Run share link: the unguessable token is the access check (expiring, revocable; lib/run-share.ts).",
 };
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];

@@ -15,6 +15,7 @@ import { postCases, patchCase } from "./api";
 import { CaseExplorerActions, FolderHeader, ExplorerCase } from "./explorer";
 import { CasePane, EditorTabButton } from "./case-pane";
 import { BrowserPane, VideoPane, ErrorDrawer } from "./run-view";
+import { ShareMenu } from "./share-menu";
 import { CursorToggle, ViewportPanel, BaseUrlPanel, LoginPanel } from "./product-settings";
 import { statusTone, severityTone, LIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, screenshotFor, isCsvFile, runErrorCounts, caseFolderName, CASE_MIME, FOLDER_MIME, moveFolderName, batchTally, copyPrompt, nextCopyTitle, duplicatePrompt } from "./helpers";
 
@@ -964,6 +965,8 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
               muted={!video}
             />
             </div>
+            <div className="flex items-center">
+            {run && canRun && runStatus && TERMINAL_RUN_STATUSES.includes(runStatus) ? <ShareMenu runId={run.id} /> : null}
             {run ? (
               <button
                 type="button"
@@ -978,6 +981,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                 ) : null}
               </button>
             ) : null}
+            </div>
           </div>
           <div className="min-h-0 flex-1 overflow-auto p-4">
             {tab === "case" ? (

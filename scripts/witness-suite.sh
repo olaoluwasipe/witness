@@ -5,7 +5,10 @@
 #     scripts/witness-suite.sh witness-cases.csv
 #
 # Optional: WITNESS_BASE_URL (app under test for this suite), WITNESS_RETRIES (0–2, default 1),
-# WITNESS_TIMEOUT (seconds, default 900), WITNESS_SUMMARY (file, default witness-summary.md).
+# WITNESS_TIMEOUT (seconds, default 900), WITNESS_SUMMARY (file, default witness-summary.md),
+# WITNESS_SHARE_DAYS (1, 7, or 30: add a "watch" link and screenshot for each failed or flaky
+# case; anyone with the comment can open those runs until the links expire, so leave it unset
+# on public repositories).
 # Exit: 0 passed, 1 failed or stopped, 2 could not run or timed out.
 # Needs curl and jq (both on GitHub-hosted runners).
 set -euo pipefail
@@ -16,6 +19,8 @@ cases_file="${1:-witness-cases.csv}"
 api="${WITNESS_URL%/}/api"
 summary="${WITNESS_SUMMARY:-witness-summary.md}"
 timeout="${WITNESS_TIMEOUT:-900}"
+summary_query="format=markdown"
+[[ -n "${WITNESS_SHARE_DAYS:-}" ]] && summary_query+="&share=${WITNESS_SHARE_DAYS}"
 
 auth=()
 if [[ -n "${WITNESS_TOKEN:-}" ]]; then
@@ -49,14 +54,14 @@ status="queued"
 while [[ "$status" == "queued" || "$status" == "running" ]]; do
   if ((SECONDS >= deadline)); then
     echo "Timed out after ${timeout}s waiting for suite ${suite_id}" >&2
-    curl -sS ${auth[@]+"${auth[@]}"} "${api}/suite-runs/${suite_id}?format=markdown" >"$summary" || true
+    curl -sS ${auth[@]+"${auth[@]}"} "${api}/suite-runs/${suite_id}?${summary_query}" >"$summary" || true
     exit 2
   fi
   sleep 5
   status=$(curl -sS ${auth[@]+"${auth[@]}"} "${api}/suite-runs/${suite_id}" | jq -r '.status // "queued"')
 done
 
-curl -sS ${auth[@]+"${auth[@]}"} "${api}/suite-runs/${suite_id}?format=markdown" >"$summary"
+curl -sS ${auth[@]+"${auth[@]}"} "${api}/suite-runs/${suite_id}?${summary_query}" >"$summary"
 echo "Witness suite ${suite_id}: ${status} (summary in ${summary})"
 [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && cat "$summary" >>"$GITHUB_STEP_SUMMARY"
 [[ "$status" == "passed" ]]

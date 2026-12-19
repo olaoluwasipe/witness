@@ -54,6 +54,8 @@ witness:
       run: exit 1
 ```
 
+To add a "watch" link and a screenshot for each failed or flaky case, set `WITNESS_SHARE_DAYS: 7` (or 1 or 30) on the suite step. Those runs open for anyone who can read the comment until the links expire, so leave it off on public repositories. See [share-links](share-links.md).
+
 Pull requests from forks get a read-only token, so the comment step fails there; the job summary still has the result.
 
 ## Checks
@@ -62,6 +64,5 @@ Pull requests from forks get a read-only token, so the comment step fails there;
 
 ## Known gaps
 
-- No screenshot thumbnails: artifacts are private and their signed links last 2 hours, so they would break in old comments. Needs shareable run links first.
-- The link opens the product, not the failing run.
+- Without `WITNESS_SHARE_DAYS`, the link opens the product, not the failing run.
 - No Slack alert yet.

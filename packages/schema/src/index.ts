@@ -121,4 +121,9 @@ export {
   type RedactedLoginRecipe,
   type RedactedLoginCatalog,
 } from "./login-recipe";
-export { suiteSummaryMarkdown, suiteSummaryMarker, type SuiteSummaryInput } from "./suite-summary";
+export {
+  suiteSummaryMarkdown,
+  suiteSummaryMarker,
+  type SuiteSummaryInput,
+  type SuiteSummaryLinks,
+} from "./suite-summary";

@@ -60,6 +60,27 @@ describe("suiteSummaryMarkdown", () => {
     expect(passed).not.toContain("Failures");
   });
 
+  it("adds watch links and a thumbnail when runs are shared", () => {
+    const linked = suiteSummaryMarkdown(
+      {
+        ...base,
+        failures: base.failures.map((failure) => ({ ...failure, runId: "r-broken" })),
+        flaky: [{ runId: "r-flaky", externalId: "flaky-home", title: "Flaky home", attempts: 2 }],
+      },
+      {
+        links: {
+          "r-broken": { url: "https://w.example/share/wsh_a", thumbnailUrl: "https://w.example/api/share/wsh_a/thumbnail" },
+          "r-flaky": { url: "https://w.example/share/wsh_b" },
+        },
+      },
+    );
+    expect(linked).toContain("(2 console errors) · [▶ watch](https://w.example/share/wsh_a)");
+    expect(linked).toContain(
+      '<a href="https://w.example/share/wsh_a"><img src="https://w.example/api/share/wsh_a/thumbnail" width="360" alt="Broken | page, step 2"></a>',
+    );
+    expect(linked).toContain("passed on attempt 2 · [▶ watch](https://w.example/share/wsh_b)");
+  });
+
   it("says when the suite is still going", () => {
     expect(suiteSummaryMarkdown({ ...base, status: "running" })).toContain("⏳ running **Witness suite running**");
   });

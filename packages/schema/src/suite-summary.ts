@@ -16,6 +16,7 @@ export type SuiteSummaryInput = {
     flaky?: boolean;
   }>;
   failures: Array<{
+    runId?: string;
     externalId: string | null;
     title: string;
     status: string;
@@ -25,8 +26,24 @@ export type SuiteSummaryInput = {
     consoleErrorCount: number;
     networkFailureCount: number;
   }>;
-  flaky?: Array<{ externalId: string | null; title: string; attempts: number }>;
+  flaky?: Array<{ runId?: string; externalId: string | null; title: string; attempts: number }>;
 };
+
+/** Share links by run id: a page to watch the run and a screenshot that stays loadable. */
+export type SuiteSummaryLinks = Record<string, { url: string; thumbnailUrl?: string }>;
+
+function watchLink(links: SuiteSummaryLinks | undefined, runId: string | undefined) {
+  const link = runId ? links?.[runId] : undefined;
+  return link ? ` · [▶ watch](${link.url})` : "";
+}
+
+function thumbnail(links: SuiteSummaryLinks | undefined, runId: string | undefined, alt: string) {
+  const link = runId ? links?.[runId] : undefined;
+  if (!link?.thumbnailUrl) {
+    return null;
+  }
+  return `  <a href="${link.url}"><img src="${link.thumbnailUrl}" width="360" alt="${alt.replace(/"/g, "&quot;")}"></a>`;
+}
 
 /** Hidden marker so a CI step can find and update its own comment instead of adding one per push. */
 export function suiteSummaryMarker(productId: string) {
@@ -55,7 +72,10 @@ function caseName(item: { externalId: string | null; title: string }) {
   return item.externalId ? `${cell(item.title)} \`${cell(item.externalId)}\`` : cell(item.title);
 }
 
-export function suiteSummaryMarkdown(suite: SuiteSummaryInput, options: { productId?: string } = {}) {
+export function suiteSummaryMarkdown(
+  suite: SuiteSummaryInput,
+  options: { productId?: string; links?: SuiteSummaryLinks } = {},
+) {
   const total = suite.cases.length;
   const passed = suite.cases.filter((item) => item.status === "passed").length;
   const flaky = suite.flaky ?? [];
@@ -91,8 +111,12 @@ export function suiteSummaryMarkdown(suite: SuiteSummaryInput, options: { produc
         failure.networkFailureCount > 0 ? `${failure.networkFailureCount} network failures` : null,
       ].filter(Boolean);
       lines.push(
-        `- ${caseName(failure)}: ${where}, ${cell(clip(reason, 200))}${extras.length ? ` (${extras.join(", ")})` : ""}`,
+        `- ${caseName(failure)}: ${where}, ${cell(clip(reason, 200))}${extras.length ? ` (${extras.join(", ")})` : ""}${watchLink(options.links, failure.runId)}`,
       );
+      const image = thumbnail(options.links, failure.runId, `${failure.title}, ${where}`);
+      if (image) {
+        lines.push("", image, "");
+      }
     }
     lines.push("");
   }
@@ -100,7 +124,7 @@ export function suiteSummaryMarkdown(suite: SuiteSummaryInput, options: { produc
   if (flaky.length > 0) {
     lines.push("**Flaky** (failed, then passed on retry)", "");
     for (const item of flaky) {
-      lines.push(`- ${caseName(item)}: passed on attempt ${item.attempts}`);
+      lines.push(`- ${caseName(item)}: passed on attempt ${item.attempts}${watchLink(options.links, item.runId)}`);
     }
     lines.push("");
   }
