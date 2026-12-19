@@ -68,6 +68,10 @@ export {
   runStatusSchema,
   artifactKindSchema,
   rollupSuiteStatus,
+  finalAttempts,
+  passedOnRetry,
+  RETRYABLE_RUN_STATUSES,
+  MAX_SUITE_RETRIES,
   type RunStatus,
   type ArtifactKind,
 } from "./run";
@@ -117,3 +121,4 @@ export {
   type RedactedLoginRecipe,
   type RedactedLoginCatalog,
 } from "./login-recipe";
+export { suiteSummaryMarkdown, suiteSummaryMarker, type SuiteSummaryInput } from "./suite-summary";

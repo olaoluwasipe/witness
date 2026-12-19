@@ -152,6 +152,8 @@ model SuiteRun {
   requestHash      String
   status           RunStatus @default(queued)
   baseUrlOverride  String?
+  /// Extra attempts for a failed or errored case (0–2). The suite result uses each case's last attempt.
+  retries          Int       @default(1)
   createdById      String?
   createdBy        User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
   createdByTokenId String?
@@ -198,6 +200,12 @@ model Run {
   target           Target?    @relation(fields: [targetId], references: [id], onDelete: SetNull)
   suiteRunId       String?
   suiteRun         SuiteRun?  @relation(fields: [suiteRunId], references: [id], onDelete: SetNull)
+  /// 1 for the first try; a suite run retries a failed or errored run as a new run with attempt + 1.
+  attempt          Int        @default(1)
+  /// The run this one retries. Each run has at most one retry.
+  retryOfId        String?    @unique
+  retryOf          Run?       @relation("RunRetries", fields: [retryOfId], references: [id], onDelete: SetNull)
+  retry            Run?       @relation("RunRetries")
   status           RunStatus  @default(queued)
   failingStepIndex Int?
   problemNote      String?

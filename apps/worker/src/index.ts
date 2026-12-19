@@ -7,6 +7,7 @@ import { runSpec } from "./spec-run.js";
 import { startReaper } from "./reaper.js";
 import { closeAllBrowsers } from "./browser-pool.js";
 import { closePersonaLocks } from "./persona-lock.js";
+import { setRetryQueue } from "./suite-run.js";
 
 function workerConcurrency() {
   const parsed = Number.parseInt(process.env.WITNESS_WORKER_CONCURRENCY ?? "1", 10);
@@ -39,6 +40,7 @@ const worker = new Worker<RunJobData>(
 );
 
 const sweepQueue = new Queue<RunJobData>(RUNS_QUEUE, { connection });
+setRetryQueue(sweepQueue);
 const stopReaper = startReaper(sweepQueue);
 
 worker.on("completed", (job) => {

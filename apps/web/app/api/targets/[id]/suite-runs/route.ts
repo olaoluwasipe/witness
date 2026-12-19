@@ -77,6 +77,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         requestHash,
         status: "queued",
         baseUrlOverride: body.baseUrl,
+        retries: body.retries ?? 1,
         createdById: access.user.id,
         createdByTokenId: access.apiTokenId,
       },

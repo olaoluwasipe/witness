@@ -37,7 +37,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
         runs: {
           orderBy: { createdAt: "desc" },
           take: CASE_RUN_HISTORY,
-          select: { id: true, status: true, createdAt: true },
+          select: { id: true, status: true, createdAt: true, attempt: true, retryOfId: true },
         },
       },
     });

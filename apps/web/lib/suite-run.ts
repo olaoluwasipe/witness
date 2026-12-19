@@ -4,8 +4,11 @@ import { prisma } from "@witnessai/db";
 import {
   caseExternalId,
   casePromptSchema,
+  finalAttempts,
   isCsvUpload,
+  MAX_SUITE_RETRIES,
   parseCaseCsvRecords,
+  passedOnRetry,
   rollupSuiteStatus,
   type CasePrompt,
 } from "@witnessai/schema";
@@ -33,6 +36,8 @@ export const suiteRunCaseItemSchema = z
 export const suiteRunBodySchema = z.object({
   cases: z.array(suiteRunCaseItemSchema).min(1).max(100),
   baseUrl: z.string().url().optional(),
+  /** Extra attempts for a case that fails or errors (default 1). Left out of the request hash when unset. */
+  retries: z.coerce.number().int().min(0).max(MAX_SUITE_RETRIES).optional(),
 });
 
 export type SuiteRunBody = z.infer<typeof suiteRunBodySchema>;
@@ -50,7 +55,7 @@ function optionalUrl(value: string | null | undefined) {
   return z.string().url().parse(trimmed);
 }
 
-function csvToSuiteBody(csv: string, baseUrl?: string): SuiteRunBody {
+function csvToSuiteBody(csv: string, baseUrl?: string, retries?: string | number): SuiteRunBody {
   const records = parseCaseCsvRecords(csv);
   if (records.length > 100) {
     throw new Error("At most 100 cases per suite run");
@@ -61,7 +66,14 @@ function csvToSuiteBody(csv: string, baseUrl?: string): SuiteRunBody {
       prompt: record.prompt,
     })),
     ...(baseUrl ? { baseUrl } : {}),
+    ...(retries !== undefined ? { retries } : {}),
   });
+}
+
+/** `?retries=` or `X-Witness-Retries`, for CSV uploads that have no JSON body to carry it. */
+function optionalRetries(value: string | null | undefined) {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
 }
 
 async function readFormCsv(form: FormData) {
@@ -83,11 +95,18 @@ export async function readSuiteRunBody(request: Request): Promise<SuiteRunBody> 
   const url = new URL(request.url);
   const queryBaseUrl = optionalUrl(url.searchParams.get("baseUrl"));
   const headerBaseUrl = optionalUrl(request.headers.get("x-witness-base-url"));
+  const sniffedRetries =
+    optionalRetries(url.searchParams.get("retries")) ?? optionalRetries(request.headers.get("x-witness-retries"));
 
   if (contentType.includes("multipart/form-data")) {
     const form = await request.formData();
     const formBaseUrl = optionalUrl(typeof form.get("baseUrl") === "string" ? String(form.get("baseUrl")) : undefined);
-    return csvToSuiteBody(await readFormCsv(form), formBaseUrl ?? queryBaseUrl ?? headerBaseUrl);
+    const formRetries = optionalRetries(typeof form.get("retries") === "string" ? String(form.get("retries")) : undefined);
+    return csvToSuiteBody(
+      await readFormCsv(form),
+      formBaseUrl ?? queryBaseUrl ?? headerBaseUrl,
+      formRetries ?? sniffedRetries,
+    );
   }
 
   const raw = await request.text();
@@ -97,7 +116,7 @@ export async function readSuiteRunBody(request: Request): Promise<SuiteRunBody> 
     contentType.includes("tab-separated") ||
     isCsvUpload("", contentType, raw)
   ) {
-    return csvToSuiteBody(raw, sniffedBaseUrl);
+    return csvToSuiteBody(raw, sniffedBaseUrl, sniffedRetries);
   }
 
   let json: unknown;
@@ -105,20 +124,23 @@ export async function readSuiteRunBody(request: Request): Promise<SuiteRunBody> 
     json = JSON.parse(raw) as unknown;
   } catch {
     if (isCsvUpload("", contentType, raw)) {
-      return csvToSuiteBody(raw, sniffedBaseUrl);
+      return csvToSuiteBody(raw, sniffedBaseUrl, sniffedRetries);
     }
     throw new Error("Send JSON cases or a CSV of test cases");
   }
 
   if (json && typeof json === "object" && !Array.isArray(json)) {
-    const record = json as { csv?: unknown; baseUrl?: unknown; cases?: unknown };
+    const record = json as { csv?: unknown; baseUrl?: unknown; cases?: unknown; retries?: unknown };
+    const jsonRetries =
+      typeof record.retries === "number" || typeof record.retries === "string" ? record.retries : sniffedRetries;
     const jsonBaseUrl = optionalUrl(typeof record.baseUrl === "string" ? record.baseUrl : undefined);
     if (typeof record.csv === "string") {
-      return csvToSuiteBody(record.csv, jsonBaseUrl ?? sniffedBaseUrl);
+      return csvToSuiteBody(record.csv, jsonBaseUrl ?? sniffedBaseUrl, jsonRetries);
     }
     return suiteRunBodySchema.parse({
       cases: record.cases,
       baseUrl: jsonBaseUrl ?? sniffedBaseUrl,
+      ...(jsonRetries !== undefined ? { retries: jsonRetries } : {}),
     });
   }
 
@@ -277,9 +299,9 @@ async function applyCaseWrite(
 export async function syncSuiteRunStatus(suiteRunId: string) {
   const runs = await prisma.run.findMany({
     where: { suiteRunId },
-    select: { status: true, startedAt: true },
+    select: { id: true, retryOfId: true, status: true, startedAt: true },
   });
-  const status = rollupSuiteStatus(runs.map((run) => run.status));
+  const status = rollupSuiteStatus(finalAttempts(runs).map((run) => run.status));
   const startedAt = runs.map((run) => run.startedAt).find((value) => value) ?? undefined;
   const terminal = status === "passed" || status === "failed" || status === "cancelled";
   return prisma.suiteRun.update({
@@ -304,9 +326,12 @@ type SuiteRunRecord = {
   createdAt: Date;
   startedAt: Date | null;
   finishedAt: Date | null;
+  retries: number;
   runs: Array<{
     id: string;
     status: string;
+    attempt: number;
+    retryOfId: string | null;
     problemNote: string | null;
     failingStepIndex: number | null;
     consoleErrors: unknown;
@@ -317,10 +342,18 @@ type SuiteRunRecord = {
 };
 
 export function serializeSuiteRun(suiteRun: SuiteRunRecord, options: { createdByCaseId?: Map<string, boolean> } = {}) {
-  const statuses = suiteRun.runs.map((run) => run.status);
-  const status = rollupSuiteStatus(statuses);
+  // Each case's last attempt decides; earlier attempts stay listed under `attempts`.
+  const finalRuns = finalAttempts(suiteRun.runs);
+  const status = rollupSuiteStatus(finalRuns.map((run) => run.status));
   const webUrl = productUrl(suiteRun.targetId);
-  const cases = suiteRun.runs.map((run) => {
+  const attemptsByCase = new Map<string, Array<{ runId: string; attempt: number; status: string }>>();
+  for (const run of suiteRun.runs) {
+    const key = run.case?.id ?? run.id;
+    const list = attemptsByCase.get(key) ?? [];
+    list.push({ runId: run.id, attempt: run.attempt, status: run.status });
+    attemptsByCase.set(key, list);
+  }
+  const cases = finalRuns.map((run) => {
     const testCase = run.case;
     return {
       caseId: testCase?.id ?? null,
@@ -328,10 +361,16 @@ export function serializeSuiteRun(suiteRun: SuiteRunRecord, options: { createdBy
       title: testCase?.title ?? "Untitled",
       runId: run.id,
       status: run.status,
+      attempt: run.attempt,
+      flaky: passedOnRetry(run),
+      attempts: (attemptsByCase.get(testCase?.id ?? run.id) ?? []).sort((a, b) => a.attempt - b.attempt),
       created: options.createdByCaseId?.get(testCase?.id ?? "") ?? false,
     };
   });
-  const failures = suiteRun.runs
+  const flaky = cases
+    .filter((item) => item.flaky)
+    .map(({ caseId, externalId, title, runId, attempt }) => ({ caseId, externalId, title, runId, attempts: attempt }));
+  const failures = finalRuns
     .filter((run) => run.status === "failed" || run.status === "error")
     .map((run) => {
       const failing =
@@ -359,8 +398,10 @@ export function serializeSuiteRun(suiteRun: SuiteRunRecord, options: { createdBy
     targetId: suiteRun.targetId,
     baseUrl: suiteRun.baseUrlOverride,
     webUrl,
+    retries: suiteRun.retries,
     cases,
     failures,
+    flaky,
     createdAt: suiteRun.createdAt,
     startedAt: suiteRun.startedAt,
     finishedAt: suiteRun.finishedAt,

@@ -82,6 +82,8 @@ curl -sS -X POST "http://localhost:3201/api/targets/PRODUCT_ID/suite-runs?baseUr
 
 JSON `{ "cases": [{ "externalId": "login-owner" }] }` still works for cases already on the product. See [suite-runs](docs/features/suite-runs.md) and [api-tokens](docs/features/api-tokens.md).
 
+Failed cases retry once by default, and the result lists flaky cases. For a pull-request comment, use `scripts/witness-suite.sh` and the workflow in [pr-comments](docs/features/pr-comments.md).
+
 ## Adding a product
 
 A product (`Target` in the schema) is any web app: a base URL plus optional named logins, which the worker signs in with once and reuses as Playwright `storageState`. Add one from the products home, then add cases by pasting English, uploading CSV, or filling the form.

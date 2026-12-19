@@ -1,7 +1,7 @@
 import type { Queue } from "bullmq";
 import { prisma } from "@witnessai/db";
 import type { RunJobData } from "@witnessai/schema";
-import { syncSuiteRunStatus } from "./suite-run.js";
+import { scheduleSuiteRetry, syncSuiteRunStatus } from "./suite-run.js";
 
 export const ORPHANED_RUN_NOTE = "Worker stopped mid-run. Run it again.";
 const LOST_QUEUED_NOTE = "Run was lost from the queue. Run it again.";
@@ -46,6 +46,7 @@ export async function reapOrphanedRuns(queue: Queue<RunJobData>) {
     if (reaped.count > 0) {
       console.warn(`reaped ${run.status} run ${run.id} (job ${state})`);
       if (run.suiteRunId) {
+        await scheduleSuiteRetry(run.id).catch(() => undefined);
         suiteRunIds.add(run.suiteRunId);
       }
     }

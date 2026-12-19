@@ -51,7 +51,7 @@ export async function GET(
             runs: {
               orderBy: { createdAt: "desc" },
               take: 8,
-              select: { id: true, status: true, createdAt: true },
+              select: { id: true, status: true, createdAt: true, attempt: true, retryOfId: true },
             },
           },
         },
@@ -143,7 +143,7 @@ export async function PATCH(
             runs: {
               orderBy: { createdAt: "desc" },
               take: 8,
-              select: { id: true, status: true, createdAt: true },
+              select: { id: true, status: true, createdAt: true, attempt: true, retryOfId: true },
             },
           },
         },

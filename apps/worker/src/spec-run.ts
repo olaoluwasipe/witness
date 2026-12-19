@@ -42,7 +42,7 @@ import { clickLocator, fillLocator, installPointer, movePointerTo } from "./poin
 import { startScreencast } from "./screencast.js";
 import { downloadToFile, isMissingObject, productFileKey, uploadFile, uploadJson } from "./s3.js";
 import { resolveTargetUrl } from "./urls.js";
-import { syncSuiteRunStatus } from "./suite-run.js";
+import { scheduleSuiteRetry, syncSuiteRunStatus } from "./suite-run.js";
 import { ORPHANED_RUN_NOTE } from "./reaper.js";
 import { runPace, type RunPace } from "./pace.js";
 import { leaseBrowser, type BrowserLease } from "./browser-pool.js";
@@ -146,6 +146,7 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
         where: { id: runId, status: "running" },
         data: { status: "error", finishedAt: new Date(), problemNote: ORPHANED_RUN_NOTE },
       });
+      await scheduleSuiteRetry(runId).catch(() => undefined);
     }
     await personaLock?.release().catch(() => undefined);
     await syncSuiteRunStatus(record.suiteRunId);
@@ -565,6 +566,8 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
     throw error;
   } finally {
     await personaLock?.release().catch(() => undefined);
+    // Queue the retry first, so the suite stays open instead of flashing "failed".
+    await scheduleSuiteRetry(runId).catch((error: unknown) => console.error(`retry of ${runId} not queued`, error));
     await syncSuiteRunStatus(record.suiteRunId).catch(() => undefined);
     await cancel.close().catch(() => undefined);
     await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
