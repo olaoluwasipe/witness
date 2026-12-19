@@ -82,11 +82,11 @@ curl -sS -X POST "http://localhost:3201/api/targets/PRODUCT_ID/suite-runs?baseUr
 
 JSON `{ "cases": [{ "externalId": "login-owner" }] }` still works for cases already on the product. See [suite-runs](docs/features/suite-runs.md) and [api-tokens](docs/features/api-tokens.md).
 
-Failed cases retry once by default, and the result lists flaky cases. For a pull-request comment, use `scripts/witness-suite.sh` and the workflow in [pr-comments](docs/features/pr-comments.md).
+Failed cases retry once by default, and the result lists flaky cases. For a pull-request comment, use `scripts/witness-suite.sh` and the workflow in [pr-comments](docs/features/pr-comments.md). Results can also post to Slack ([slack-alerts](docs/features/slack-alerts.md)), and [schedules](docs/features/schedules.md) run cases on a timer, for example against production.
 
 ## Adding a product
 
-A product (`Target` in the schema) is any web app: a base URL plus optional named logins, which the worker signs in with once and reuses as Playwright `storageState`. Add one from the products home, then add cases by pasting English, uploading CSV, or filling the form.
+A product (`Target` in the schema) is any web app: a base URL plus optional named logins, which the worker signs in with once and reuses as Playwright `storageState`. Add one from the products home; a [setup guide](docs/features/first-run-setup.md) walks you to a first run. Add cases by [recording them by clicking](docs/features/record-a-case.md), pasting English, uploading CSV, or filling the form.
 
 The web app and worker run on the host; Compose only runs Postgres, Redis, and MinIO. If you run the worker in Docker, point products at the host app with `http://host.docker.internal:<port>`.
 

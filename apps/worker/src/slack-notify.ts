@@ -47,6 +47,8 @@ export async function notifySuiteFinished(suiteRunId: string) {
       id: true,
       status: true,
       source: true,
+      scheduleId: true,
+      schedule: { select: { name: true } },
       targetId: true,
       createdById: true,
       createdAt: true,
@@ -66,26 +68,29 @@ export async function notifySuiteFinished(suiteRunId: string) {
       },
     },
   });
-  if (!suite || suite.source !== "api" || !suite.target.slackWebhook) {
-    return { sent: false, reason: "no webhook or not a CI suite" };
+  if (!suite || suite.source === "workbench" || !suite.target.slackWebhook) {
+    return { sent: false, reason: "no webhook or a workbench batch" };
   }
 
-  let fixed = false;
-  if (suite.status === "passed") {
-    const previous = await prisma.suiteRun.findFirst({
-      where: {
-        targetId: suite.targetId,
-        source: "api",
-        id: { not: suite.id },
-        status: { in: ["passed", "failed"] },
-        createdAt: { lt: suite.createdAt },
-      },
-      orderBy: { createdAt: "desc" },
-      select: { status: true },
-    });
-    fixed = previous?.status === "failed";
-    if (suite.target.slackNotify === "failures" && !fixed) {
+  // The previous result to compare with: the same schedule's, or the product's last CI suite.
+  const previous = await prisma.suiteRun.findFirst({
+    where: {
+      id: { not: suite.id },
+      status: { in: ["passed", "failed"] },
+      createdAt: { lt: suite.createdAt },
+      ...(suite.scheduleId ? { scheduleId: suite.scheduleId } : { targetId: suite.targetId, source: "api" as const }),
+    },
+    orderBy: { createdAt: "desc" },
+    select: { status: true },
+  });
+  const fixed = suite.status === "passed" && previous?.status === "failed";
+  if (suite.target.slackNotify === "failures") {
+    if (suite.status === "passed" && !fixed) {
       return { sent: false, reason: "passed; only failures and fixes are sent" };
+    }
+    // A schedule repeats every few minutes: post when it starts failing, not on every check.
+    if (suite.scheduleId && suite.status === "failed" && previous?.status === "failed") {
+      return { sent: false, reason: "still failing; already posted" };
     }
   }
 
@@ -129,7 +134,7 @@ export async function notifySuiteFinished(suiteRunId: string) {
 
   const message = slackSuiteMessage({
     status: suite.status,
-    productName: suite.target.name,
+    productName: suite.schedule ? `${suite.target.name} (${suite.schedule.name})` : suite.target.name,
     productUrl: `${webUrl()}/products/${suite.targetId}`,
     total: finals.length,
     passed: finals.filter((run) => run.status === "passed").length,

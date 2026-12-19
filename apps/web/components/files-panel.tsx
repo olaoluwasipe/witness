@@ -73,7 +73,7 @@ export function FilesPanel({
         className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
       >
         Files
-        <span className={`ml-2 ${files.length ? "text-emerald-400" : "text-zinc-600"}`}>
+        <span className={`setting-value ml-2 ${files.length ? "text-emerald-400" : "text-zinc-600"}`}>
           {files.length ? String(files.length) : "none"}
         </span>
       </button>

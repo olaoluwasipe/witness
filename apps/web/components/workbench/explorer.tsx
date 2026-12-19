@@ -52,6 +52,7 @@ export function CaseExplorerActions({
   deleteDisabled,
   sampleDisabled,
   onAdd,
+  onRecord,
   onUpload,
   onSample,
   onDeleteAll,
@@ -61,6 +62,8 @@ export function CaseExplorerActions({
   deleteDisabled: boolean;
   sampleDisabled: boolean;
   onAdd: () => void;
+  /** Only when the product can run (recording drives a browser). */
+  onRecord?: () => void;
   onUpload: () => void;
   onSample: () => void;
   onDeleteAll: () => void;
@@ -118,6 +121,11 @@ export function CaseExplorerActions({
           <button type="button" role="menuitem" className={explorerActionClass} onClick={() => pick(onAdd)}>
             Add case
           </button>
+          {onRecord ? (
+            <button type="button" role="menuitem" className={explorerActionClass} onClick={() => pick(onRecord)}>
+              Record by clicking
+            </button>
+          ) : null}
           <button type="button" role="menuitem" className={explorerActionClass} onClick={() => pick(onUpload)}>
             Upload CSV
           </button>

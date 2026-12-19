@@ -6,6 +6,9 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Record a case by clicking** — **Actions → Record by clicking** streams a worker browser into the workbench; clicks, typing, dropdowns, Enter, and **Check text** become steps named the way a person would (checked against the page), and **Save case** saves them as a normal case. Recordings have their own worker queue (`WITNESS_RECORD_CONCURRENCY`).
+- **First-run setup** — a new product shows a setup guide (site, optional login, first case, first run) until a case has run.
+- **Scheduled checks** — run a product's cases (or one folder) every 5 minutes to once a day, optionally against another base URL such as production. Results show in **Schedules** in the header; Slack posts when a check starts failing and when it recovers. Migration `20261219210000_schedules`.
 - **Slack alerts** — a product can post CI suite results to Slack (admins set an incoming webhook under **Slack**; encrypted at rest; `hooks.slack.com` only). Failures post with the failing step, a 7-day watch link, and a screenshot; a pass posts when it fixes a failure (or always, if chosen). Workbench runs never post. Migration `20261219200000_slack_alerts`.
 - **Locator suggestions** — a step that cannot find its target suggests the closest visible controls ("Did you mean "Sign in"?"); in **Errors**, **Use** points the case step at one and **Run again** reruns it. Migration `20261219190000_step_suggestions`.
 - **Batches survive a refresh** — workbench batches are server-side suite runs, so reloading the page resumes the progress, the running case, and **Stop**. Migration `20261219180000_suite_run_source`.
@@ -51,6 +54,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- The workbench header no longer wraps or overlaps on narrower windows; status words in its buttons hide below 1280px.
 - **English round trip** — English generated from a case writes When as labeled lines (Persona, Timing, Fixture, Severity, Category, Folder, Viewport, Saved login) and the parser reads them, so **Turn into steps** on generated English no longer turns severity, category, and folder into fixtures or drops Use saved login. `pnpm --filter worker rewrite-english --apply` rewrites generated English on existing cases (backup first; pasted English untouched).
 - **Otherwise steps** — a step after an inline `Otherwise …` no longer fails the case with "uses Otherwise but no previous If step" (pasted English and CSV).
 - **Quoted expects** — `Reads "Saved" and "Done"` expects both phrases instead of the text ` and `.

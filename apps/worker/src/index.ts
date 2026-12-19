@@ -8,6 +8,8 @@ import { startReaper } from "./reaper.js";
 import { closeAllBrowsers } from "./browser-pool.js";
 import { closePersonaLocks } from "./persona-lock.js";
 import { setRetryQueue } from "./suite-run.js";
+import { startScheduler } from "./scheduler.js";
+import { startRecorder } from "./recorder.js";
 
 function workerConcurrency() {
   const parsed = Number.parseInt(process.env.WITNESS_WORKER_CONCURRENCY ?? "1", 10);
@@ -42,6 +44,8 @@ const worker = new Worker<RunJobData>(
 const sweepQueue = new Queue<RunJobData>(RUNS_QUEUE, { connection });
 setRetryQueue(sweepQueue);
 const stopReaper = startReaper(sweepQueue);
+const stopScheduler = startScheduler(sweepQueue);
+const recorder = startRecorder(connection);
 
 worker.on("completed", (job) => {
   console.log(`run completed: ${job.data.runId}`);
@@ -53,7 +57,9 @@ worker.on("failed", (job, error) => {
 
 async function shutdown() {
   stopReaper();
+  stopScheduler();
   await worker.close();
+  await recorder.close();
   await sweepQueue.close();
   await closeAllBrowsers();
   await closePersonaLocks();

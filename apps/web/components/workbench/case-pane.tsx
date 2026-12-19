@@ -18,6 +18,7 @@ export function CasePane({
   folders,
   readOnly,
   onSaveCase,
+  emptyState,
 }: {
   selection: Selection | null;
   product: Product | null;
@@ -31,6 +32,8 @@ export function CasePane({
   folders: string[];
   readOnly?: boolean;
   onSaveCase: () => void;
+  /** Replaces the empty state when nothing is selected (first-run setup). */
+  emptyState?: (fallback: React.ReactNode) => React.ReactNode;
 }) {
   const [parseError, setParseError] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
@@ -109,7 +112,7 @@ export function CasePane({
     );
   }
 
-  return (
+  const fallback = (
     <EmptyState
       title={product ? product.name : "Product"}
       body="Paste English, add a What / When / Where case, or parse a CSV into this product only."
@@ -123,6 +126,7 @@ export function CasePane({
       </a>
     </EmptyState>
   );
+  return <>{emptyState ? emptyState(fallback) : fallback}</>;
 }
 
 export function EditorTabButton({

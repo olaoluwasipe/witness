@@ -47,7 +47,7 @@ export function CursorToggle({
       className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
     >
       Cursor
-      <span className={`ml-2 ${on ? "text-emerald-400" : "text-zinc-500"}`}>{on ? "On" : "Off"}</span>
+      <span className={`setting-value ml-2 ${on ? "text-emerald-400" : "text-zinc-500"}`}>{on ? "On" : "Off"}</span>
     </button>
   );
 }
@@ -166,7 +166,7 @@ export function ViewportPanel({
         className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
       >
         Viewport
-        <span className="ml-2 text-zinc-200">{active?.name ?? "Desktop"}</span>
+        <span className="setting-value ml-2 text-zinc-200">{active?.name ?? "Desktop"}</span>
       </button>
       {open ? (
         <div className="absolute right-0 z-20 mt-2 w-[26rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl">
@@ -541,7 +541,7 @@ export function LoginPanel({
         className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
       >
         Login
-        <span className={`ml-2 ${status.tone}`}>{status.label}</span>
+        <span className={`setting-value ml-2 ${status.tone}`}>{status.label}</span>
       </button>
       {open ? (
         <form
@@ -791,7 +791,7 @@ export function SlackPanel({
         className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
       >
         Slack
-        <span className={`ml-1.5 text-[10px] ${configured ? "text-emerald-300" : "text-zinc-600"}`}>
+        <span className={`setting-value ml-1.5 text-[10px] ${configured ? "text-emerald-300" : "text-zinc-600"}`}>
           {configured ? "on" : "off"}
         </span>
       </button>

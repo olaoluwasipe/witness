@@ -111,6 +111,7 @@ export async function resolveLocator(
   preference: string[],
   mode: LocateMode = "any",
   kind: TargetKind = "any",
+  options: { timeoutMs?: number } = {},
 ): Promise<ResolvedLocator> {
   const label = target.trim();
   if (!label) {
@@ -138,7 +139,7 @@ export async function resolveLocator(
   );
 
   try {
-    await combined.first().waitFor({ state: "visible", timeout: 8_000 });
+    await combined.first().waitFor({ state: "visible", timeout: options.timeoutMs ?? 8_000 });
   } catch {
     const suggestions = rankLocatorSuggestions(label, await visibleTargetCandidates(page), {
       wanted: mode === "fill" || ["textbox", "select"].includes(kind) ? "fill" : mode === "click" ? "click" : "any",

@@ -1,0 +1,415 @@
+import { Worker } from "bullmq";
+import { Redis } from "ioredis";
+import type { BrowserContext, Page } from "playwright";
+import { prisma } from "@witnessai/db";
+import {
+  clickStep,
+  cssViewport,
+  isAnonymousPersona,
+  isTextField,
+  RECORD_IDLE_MS,
+  RECORD_MAX_MS,
+  RECORD_QUEUE,
+  recordCommandSchema,
+  recordCommandsKey,
+  recordedKind,
+  recordEventsKey,
+  recordScreencastId,
+  recordSessionKey,
+  resolveLoginPersona,
+  resolveRunViewport,
+  setStep,
+  shouldUseSavedLogin,
+  shouldReplaceLast,
+  type CasePromptActionStep,
+  type RecordCommand,
+  type RecordedElement,
+  type RecordEvent,
+  type RecordJobData,
+  type TargetKind,
+} from "@witnessai/schema";
+import { openLoginCatalog } from "@witnessai/schema/at-rest";
+import { applyLoginRecipe, loadStorageState } from "./auth/recipes.js";
+import { leaseBrowser, type BrowserLease } from "./browser-pool.js";
+import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
+import { tryAcquirePersonaLock, type PersonaLock } from "./persona-lock.js";
+import { startScreencast } from "./screencast.js";
+import { playwrightContextFromItem } from "./spec-run.js";
+import { resolveTargetUrl } from "./urls.js";
+
+const EVENTS_TTL_S = 60 * 60;
+/** How long naming an element may wait for its locator; recording should feel immediate. */
+const NAME_TIMEOUT_MS = 2_500;
+
+/**
+ * Reads the element at a point (or the focused one) in the page. A plain string, not a function:
+ * tsx adds helpers to compiled functions that don't exist in the browser.
+ */
+const INSPECT = String.raw`(function (arg) {
+  var INTERACTIVE = 'a[href],button,input,select,textarea,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=switch],[role=option],[role=combobox],[contenteditable=""],[contenteditable=true]';
+  function clean(t) { return (t || "").replace(/\s+/g, " ").trim(); }
+  function nameOf(el) {
+    var tag = el.tagName.toLowerCase();
+    var n = el.getAttribute("aria-label");
+    if (!n) {
+      var ids = el.getAttribute("aria-labelledby");
+      if (ids) n = ids.split(/\s+/).map(function (id) { var x = document.getElementById(id); return x ? x.innerText : ""; }).join(" ");
+    }
+    if (!n && (tag === "input" || tag === "select" || tag === "textarea")) {
+      if (el.labels && el.labels.length) n = el.labels[0].innerText;
+      if (!n && tag === "input" && /^(button|submit|reset)$/.test(el.type)) n = el.value;
+      if (!n) n = el.getAttribute("placeholder");
+    }
+    if (!n) n = el.innerText;
+    if (!n) { var img = el.querySelector && el.querySelector("img[alt]"); if (img) n = img.alt; }
+    if (!n) n = el.getAttribute("title");
+    n = clean(n);
+    return n && n.length <= 60 ? n : null;
+  }
+  var el;
+  if (arg.focused) {
+    el = document.activeElement;
+    if (!el || el === document.body || el === document.documentElement) return null;
+  } else {
+    el = document.elementFromPoint(arg.x, arg.y);
+    if (!el) return null;
+  }
+  var picked = arg.focused ? el : (el.closest(INTERACTIVE) || el);
+  var target = picked;
+  if (target.tagName.toLowerCase() === "label" && target.control) target = target.control;
+  window.__witnessPick = target;
+  var tag = target.tagName.toLowerCase();
+  var text = clean(el.innerText || el.textContent);
+  if (text.length > 120) text = clean((el.innerText || "").split("\n")[0]);
+  return {
+    tag: tag,
+    role: target.getAttribute("role"),
+    inputType: tag === "input" ? (target.getAttribute("type") || "text").toLowerCase() : null,
+    name: nameOf(target) || (target !== picked ? nameOf(picked) : null),
+    testId: target.getAttribute("data-testid") || target.getAttribute("data-test") || null,
+    options: tag === "select" ? Array.prototype.map.call(target.options, function (o) { return clean(o.text); }) : undefined,
+    value: "value" in target ? String(target.value) : null,
+    text: text && text.length <= 120 ? text : null
+  };
+})`;
+
+/**
+ * True when a locator found the element that was clicked (or a part of it). Built with
+ * `new Function` so it reaches the browser as written (locator.evaluate treats a string as an
+ * expression, and tsx rewrites compiled functions).
+ */
+// eslint-disable-next-line no-new-func
+const sameAsPick = new Function(
+  "el",
+  `var pick = window.__witnessPick;
+  if (!pick) return false;
+  if (el === pick || pick.contains(el)) return true;
+  return el.contains(pick) && el.querySelectorAll("a,button,input,select,textarea").length <= 1;`,
+) as (element: Element) => boolean;
+
+type Session = { targetId: string; route: string; persona: string; viewport: string; userId: string };
+
+class Recording {
+  private lastStep: CasePromptActionStep | undefined;
+  private focused: { element: RecordedElement; target: string } | null = null;
+  private openSelect: { target: string } | null = null;
+  private lastUrl = "";
+
+  constructor(
+    private readonly page: Page,
+    private readonly baseUrl: string,
+    private readonly preference: string[],
+    private readonly emit: (event: RecordEvent) => Promise<void>,
+  ) {}
+
+  private async inspect(arg: { x: number; y: number } | { focused: true }) {
+    return (await this.page.evaluate(`(${INSPECT})(${JSON.stringify(arg)})`)) as RecordedElement | null;
+  }
+
+  /** A target that finds this element when the case runs: its name, else its test id. */
+  private async nameTarget(element: RecordedElement): Promise<{ target: string | null; note?: string }> {
+    const kind: TargetKind = recordedKind(element) ?? "any";
+    const mode = isTextField(element) || kind === "select" ? "fill" : "click";
+    const candidates = [element.name, element.testId].filter((item): item is string => Boolean(item));
+    for (const candidate of candidates) {
+      try {
+        const found = await resolveLocator(this.page, candidate, this.preference, mode, kind, {
+          timeoutMs: NAME_TIMEOUT_MS,
+        });
+        if (await found.locator.first().evaluate(sameAsPick, undefined, { timeout: NAME_TIMEOUT_MS }).catch(() => false)) {
+          return { target: candidate };
+        }
+      } catch {
+        /* try the next name */
+      }
+    }
+    if (candidates[0]) {
+      return { target: candidates[0], note: "Another element matches this name first; check this step." };
+    }
+    return { target: null };
+  }
+
+  private async record(step: CasePromptActionStep, note?: string) {
+    if (shouldReplaceLast(this.lastStep, step)) {
+      await this.emit({ kind: "replace", step });
+    } else {
+      await this.emit({ kind: "step", step, ...(note ? { note } : {}) });
+    }
+    this.lastStep = step;
+  }
+
+  private point(x: number, y: number) {
+    const size = this.page.viewportSize() ?? { width: 1280, height: 800 };
+    return { x: Math.round(x * size.width), y: Math.round(y * size.height) };
+  }
+
+  private async settle() {
+    await this.page.waitForLoadState("domcontentloaded", { timeout: 4_000 }).catch(() => undefined);
+    await this.page.waitForTimeout(250);
+  }
+
+  async reportUrl() {
+    const url = this.page.url();
+    if (url !== this.lastUrl) {
+      this.lastUrl = url;
+      await this.emit({ kind: "status", status: "ready", url });
+    }
+  }
+
+  async open(route: string) {
+    await this.page.goto(resolveTargetUrl(this.baseUrl, route), { waitUntil: "load" });
+    await this.record({ intent: "navigate", route });
+    this.focused = null;
+  }
+
+  /** Re-read the focused field after typing and record its whole value. */
+  private async recordTyping() {
+    const element = await this.inspect({ focused: true });
+    if (!element || !isTextField(element)) {
+      return false;
+    }
+    let target = this.focused?.target ?? null;
+    if (!target || this.focused?.element.name !== element.name) {
+      target = (await this.nameTarget(element)).target;
+    }
+    if (!target) {
+      await this.emit({ kind: "error", message: "This field has no label or placeholder to name it by." });
+      return true;
+    }
+    this.focused = { element, target };
+    await this.record(setStep(element, target, element.value ?? ""));
+    return true;
+  }
+
+  async handle(command: RecordCommand) {
+    switch (command.type) {
+      case "click": {
+        const at = this.point(command.x, command.y);
+        const element = await this.inspect(at);
+        if (!element) {
+          return;
+        }
+        const named = await this.nameTarget(element);
+        if (recordedKind(element) === "select") {
+          // A native select's menu isn't part of the streamed page; the workbench shows the options.
+          if (named.target) {
+            this.openSelect = { target: named.target };
+            await this.emit({ kind: "options", target: named.target, options: element.options ?? [] });
+          }
+          return;
+        }
+        await this.page.mouse.click(at.x, at.y);
+        this.focused = isTextField(element) && named.target ? { element, target: named.target } : null;
+        const step = clickStep(element, named.target);
+        if (step) {
+          await this.record(step, named.note);
+        } else if (!named.target && !isTextField(element)) {
+          await this.emit({ kind: "error", message: "Clicked, but that element has no name to record. Click its label or text." });
+        }
+        await this.settle();
+        return;
+      }
+      case "check": {
+        const element = await this.inspect(this.point(command.x, command.y));
+        const text = element?.text ?? element?.name;
+        if (!text) {
+          await this.emit({ kind: "error", message: "No short text there to check. Pick a heading, message, or label." });
+          return;
+        }
+        await this.record({ intent: "assert", target: text });
+        return;
+      }
+      case "type": {
+        await this.page.keyboard.type(command.text);
+        if (!(await this.recordTyping())) {
+          await this.emit({ kind: "error", message: "Click a field first, then type." });
+        }
+        return;
+      }
+      case "press": {
+        await this.page.keyboard.press(command.key);
+        if (command.key === "Backspace") {
+          await this.recordTyping();
+        } else if (command.key === "Enter" && this.focused) {
+          this.focused = null;
+          await this.record({ intent: "submit" });
+          await this.settle();
+        } else if (command.key === "Tab") {
+          this.focused = null;
+        }
+        return;
+      }
+      case "choose": {
+        if (!this.openSelect) {
+          await this.emit({ kind: "error", message: "Click a dropdown first." });
+          return;
+        }
+        const found = await resolveLocator(this.page, this.openSelect.target, this.preference, "fill", "select");
+        await found.locator.first().selectOption({ label: command.value });
+        await this.record({ intent: "choose", target: this.openSelect.target, value: command.value, as: "select" });
+        this.openSelect = null;
+        await this.settle();
+        return;
+      }
+      case "goto": {
+        await this.open(command.route);
+        return;
+      }
+      case "scroll": {
+        await this.page.mouse.wheel(0, command.dy);
+        return;
+      }
+      case "stop":
+        return;
+    }
+  }
+}
+
+async function runRecording(sessionId: string) {
+  const redis = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379", { maxRetriesPerRequest: null });
+  const eventsKey = recordEventsKey(sessionId);
+  const emit = async (event: RecordEvent) => {
+    await redis.multi().rpush(eventsKey, JSON.stringify(event)).expire(eventsKey, EVENTS_TTL_S).exec();
+  };
+
+  let lease: BrowserLease | undefined;
+  let context: BrowserContext | undefined;
+  let lock: PersonaLock | null = null;
+  let stopScreencast: () => Promise<void> = async () => undefined;
+  try {
+    const session = (await redis.hgetall(recordSessionKey(sessionId))) as Partial<Session>;
+    if (!session.targetId) {
+      return;
+    }
+    const target = await prisma.target.findUnique({ where: { id: session.targetId } });
+    if (!target) {
+      await emit({ kind: "status", status: "ended", message: "Product not found" });
+      return;
+    }
+    await emit({ kind: "status", status: "starting" });
+
+    const persona = session.persona?.trim() || undefined;
+    const catalog = openLoginCatalog(target.loginRecipe);
+    // Same login rules as a run of the saved case (setup.persona).
+    const setup = { persona };
+    if (shouldUseSavedLogin(setup) && !isAnonymousPersona(persona) && !resolveLoginPersona(catalog, setup)) {
+      throw new Error(`No login named "${persona}" on this product`);
+    }
+    const resolved = shouldUseSavedLogin(setup) ? resolveLoginPersona(catalog, setup) : null;
+    if (resolved) {
+      lock = await tryAcquirePersonaLock(target.id, resolved.name);
+      if (!lock) {
+        throw new Error(`The "${resolved.name}" login is in use by a run. Try again when it finishes.`);
+      }
+    }
+    const storedState = resolved ? await loadStorageState(resolved.recipe) : undefined;
+    const viewportItem = resolveRunViewport(target.viewport, session.viewport || null);
+    lease = await leaseBrowser(0);
+    context = await lease.browser.newContext({
+      ...playwrightContextFromItem(viewportItem),
+      viewport: cssViewport(viewportItem),
+      timezoneId: target.timezone,
+      ...(storedState ? { storageState: storedState } : {}),
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    stopScreencast = await startScreencast(page, recordScreencastId(sessionId));
+    const preference = Array.isArray(target.selectorPreference)
+      ? (target.selectorPreference as string[])
+      : DEFAULT_SELECTOR_PREFERENCE;
+    if (resolved && !storedState) {
+      await applyLoginRecipe(
+        page,
+        context,
+        resolved.recipe,
+        { id: target.id, baseUrl: target.baseUrl, selectorPreference: preference },
+        resolved.name,
+      );
+    }
+
+    const recording = new Recording(page, target.baseUrl, preference, emit);
+    await recording.open(session.route || "/");
+    await recording.reportUrl();
+
+    const started = Date.now();
+    let lastCommand = Date.now();
+    for (;;) {
+      if (Date.now() - started > RECORD_MAX_MS || Date.now() - lastCommand > RECORD_IDLE_MS) {
+        await emit({ kind: "status", status: "ended", message: "Recording stopped after a while without activity." });
+        break;
+      }
+      const popped = await redis.blpop(recordCommandsKey(sessionId), 5);
+      if (!popped) {
+        continue;
+      }
+      lastCommand = Date.now();
+      const parsed = recordCommandSchema.safeParse(JSON.parse(popped[1]));
+      if (!parsed.success) {
+        continue;
+      }
+      if (parsed.data.type === "stop") {
+        await emit({ kind: "status", status: "ended" });
+        break;
+      }
+      try {
+        await recording.handle(parsed.data);
+      } catch (error) {
+        await emit({ kind: "error", message: error instanceof Error ? error.message.split("\n")[0]! : "That action failed" });
+      }
+      await recording.reportUrl().catch(() => undefined);
+    }
+  } catch (error) {
+    await emit({
+      kind: "status",
+      status: "ended",
+      message: error instanceof Error ? error.message.split("\n")[0] : "Recording failed",
+    }).catch(() => undefined);
+  } finally {
+    await stopScreencast().catch(() => undefined);
+    await context?.close().catch(() => undefined);
+    await lease?.release().catch(() => undefined);
+    await lock?.release().catch(() => undefined);
+    await redis.hset(recordSessionKey(sessionId), "ended", "1").catch(() => undefined);
+    await redis.del(recordCommandsKey(sessionId)).catch(() => undefined);
+    await redis.quit().catch(() => undefined);
+  }
+}
+
+/** Recordings have their own queue and slots, so they never wait behind (or block) runs. */
+export function startRecorder(connection: Redis) {
+  const parsed = Number.parseInt(process.env.WITNESS_RECORD_CONCURRENCY ?? "2", 10);
+  const worker = new Worker<RecordJobData>(
+    RECORD_QUEUE,
+    async (job) => {
+      await runRecording(job.data.sessionId);
+    },
+    {
+      connection,
+      concurrency: Number.isFinite(parsed) && parsed > 0 ? parsed : 2,
+      // A recording holds its job for up to RECORD_MAX_MS.
+      lockDuration: 60_000,
+    },
+  );
+  worker.on("failed", (job, error) => console.error(`recording failed: ${job?.data.sessionId ?? "unknown"}`, error));
+  return worker;
+}

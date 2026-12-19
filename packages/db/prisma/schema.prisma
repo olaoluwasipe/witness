@@ -50,6 +50,7 @@ model User {
   apiTokens   ApiToken[]
   suiteRuns   SuiteRun[]
   runShares   RunShare[]
+  schedules   Schedule[]
 }
 
 model Workspace {
@@ -64,6 +65,7 @@ model Workspace {
   invitations Invitation[]
   apiTokens   ApiToken[]
   suiteRuns   SuiteRun[]
+  schedules   Schedule[]
 }
 
 model Membership {
@@ -118,6 +120,7 @@ model Target {
   cases              Case[]
   runs               Run[]
   suiteRuns          SuiteRun[]
+  schedules          Schedule[]
 }
 
 model Suite {
@@ -162,6 +165,9 @@ model SuiteRun {
   source           SuiteRunSource @default(api)
   /// Set once the Slack message for this result was sent (or skipped), so it goes out once.
   notifiedAt       DateTime?
+  /// Set when a schedule started this suite.
+  scheduleId       String?
+  schedule         Schedule?      @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
   createdById      String?
   createdBy        User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
   createdByTokenId String?
@@ -175,6 +181,7 @@ model SuiteRun {
   @@unique([workspaceId, idempotencyKey])
   @@index([targetId])
   @@index([targetId, createdById, source, createdAt])
+  @@index([scheduleId, createdAt])
 }
 
 model Case {
@@ -293,10 +300,39 @@ model RunShare {
 enum SuiteRunSource {
   api
   workbench
+  schedule
 }
 
 /// failures: failed suites, plus the first pass after a failure ("fixed"). all: every finished suite.
 enum SlackNotify {
   failures
   all
+}
+
+/// Runs a product's cases (or one folder) every intervalMinutes, as a suite run with source
+/// "schedule": monitoring with video, retries, and Slack alerts when the result changes.
+model Schedule {
+  id              String     @id @default(uuid())
+  workspaceId     String
+  workspace       Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  targetId        String
+  target          Target     @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  name            String
+  intervalMinutes Int
+  /// Only cases in this folder (any case); null for every case on the product (first 100).
+  folder          String?
+  /// Run against this origin instead of the product's base URL (for example production).
+  baseUrlOverride String?
+  retries         Int        @default(1)
+  enabled         Boolean    @default(true)
+  nextRunAt       DateTime
+  lastRunAt       DateTime?
+  createdById     String?
+  createdBy       User?      @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+  suiteRuns       SuiteRun[]
+
+  @@index([enabled, nextRunAt])
+  @@index([targetId])
 }

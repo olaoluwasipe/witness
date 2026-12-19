@@ -1,3 +1,5 @@
+import { recordSessionKey } from "@witnessai/schema";
+import { getRedis } from "@/lib/redis";
 import { cookies, headers } from "next/headers";
 import { prisma } from "@witnessai/db";
 import { clerkEnabled, isAuthBypass } from "@/lib/auth-env";
@@ -156,6 +158,30 @@ export async function requireSuiteRun(id: string, minRole: Role = "viewer") {
     throw new AccessError(404, "Suite run not found");
   }
   return { ...access, suiteRun };
+}
+
+/**
+ * A recording belongs to the person who started it: others in the workspace get 404, since it
+ * drives a browser that may be signed in with a saved login.
+ */
+export async function requireRecording(id: string) {
+  const access = await requireAccess({ minRole: "member" });
+  const session = await getRedis().hgetall(recordSessionKey(id));
+  if (!session.targetId || session.workspaceId !== access.workspace.id || session.userId !== access.user.id) {
+    throw new AccessError(404, "Recording not found");
+  }
+  return { ...access, recording: { id, targetId: session.targetId, ended: session.ended === "1" } };
+}
+
+export async function requireSchedule(id: string, minRole: Role = "viewer") {
+  const access = await requireAccess({ minRole });
+  const schedule = await prisma.schedule.findFirst({
+    where: { id, workspaceId: access.workspace.id },
+  });
+  if (!schedule) {
+    throw new AccessError(404, "Schedule not found");
+  }
+  return { ...access, schedule };
 }
 
 export async function listUserWorkspaces(userId: string) {

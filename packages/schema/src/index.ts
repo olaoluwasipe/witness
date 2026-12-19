@@ -138,3 +138,4 @@ export {
   type LocatorSuggestionKind,
 } from "./locator-suggest";
 export { isSlackWebhookUrl, slackEscape, slackSuiteMessage, type SlackSuiteInput } from "./slack";
+export * from "./record";

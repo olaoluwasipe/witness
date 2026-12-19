@@ -21,7 +21,7 @@ const PUBLIC = {
 };
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-const ACCESS_CHECK = /\brequire(?:Access|Target|Case|Run|SuiteRun)\s*\(/;
+const ACCESS_CHECK = /\brequire(?:Access|Target|Case|Run|SuiteRun|Schedule|Recording)\s*\(/;
 
 function routeFiles(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -68,7 +68,7 @@ for (const file of routeFiles(root)) {
       continue;
     }
     if (!ACCESS_CHECK.test(handler.body)) {
-      failures.push(`${key}: no requireAccess/requireTarget/requireCase/requireRun/requireSuiteRun call`);
+      failures.push(`${key}: no requireAccess/requireTarget/requireCase/requireRun/requireSuiteRun/requireSchedule/requireRecording call`);
     }
   }
 }

@@ -16,6 +16,9 @@ import { CaseExplorerActions, FolderHeader, ExplorerCase } from "./explorer";
 import { CasePane, EditorTabButton } from "./case-pane";
 import { BrowserPane, VideoPane, ErrorDrawer } from "./run-view";
 import { ShareMenu } from "./share-menu";
+import { SchedulesPanel } from "./schedules-panel";
+import { Recorder } from "./recorder";
+import { GettingStarted, setupPending } from "./getting-started";
 import { CursorToggle, ViewportPanel, BaseUrlPanel, LoginPanel, SlackPanel } from "./product-settings";
 import { statusTone, severityTone, LIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, screenshotFor, isCsvFile, runErrorCounts, caseFolderName, CASE_MIME, FOLDER_MIME, moveFolderName, batchTally, copyPrompt, nextCopyTitle, duplicatePrompt } from "./helpers";
 
@@ -134,7 +137,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
 
   // Nothing selected yet (first load): open the first case the explorer shows.
   useEffect(() => {
-    if (selection || !facets) {
+    if (selection || !facets || setupPending(productId, facets, canEdit)) {
       return;
     }
     const first = folderGroups.hasFolders
@@ -238,6 +241,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   const batchLive = Boolean(batch && batch.items.some((item) => LIVE_RUN_STATUSES.includes(item.status)));
   const tally = batch ? batchTally(batch) : null;
   const canEdit = product?.canEdit !== false;
+  const [recording, setRecording] = useState(false);
   const canRun = product?.canRun !== false;
   const canManage = Boolean(product?.canManage);
   const errorCounts = runErrorCounts(run);
@@ -341,6 +345,20 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       setError(err instanceof Error ? err.message : "Could not duplicate case");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveRecordedCase(prompt: CasePrompt) {
+    const created = await postCases(productId, { prompt });
+    await reloadCases();
+    setRecording(false);
+    if (created[0]) {
+      setDraft(copyPrompt(prompt));
+      setSourceEnglish("");
+      setSelection({ kind: "case", caseId: created[0] });
+      setTab("case");
+      setRun(null);
+      void revealCase(created[0]);
     }
   }
 
@@ -743,15 +761,23 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
 
   return (
     <div className="flex h-full flex-col bg-zinc-950 text-zinc-200">
+      {recording && product ? (
+        <Recorder
+          product={product}
+          folders={facets?.folders.map((folder) => folder.name) ?? []}
+          onClose={() => setRecording(false)}
+          onSave={saveRecordedCase}
+        />
+      ) : null}
       <header className="flex h-10 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-900 px-3">
-        <div className="flex min-w-0 items-center gap-3 text-sm">
-          <Link href="/" className="text-zinc-400 hover:text-zinc-100">
+        <div className="flex min-w-0 items-center gap-3 overflow-hidden text-sm">
+          <Link href="/" className="shrink-0 text-zinc-400 hover:text-zinc-100">
             Products
           </Link>
           <span className="text-zinc-600">/</span>
           <span className="truncate text-zinc-100">{product?.name ?? "…"}</span>
           {product?.baseUrl ? (
-            <span className="hidden max-w-[14rem] truncate font-mono text-[11px] text-zinc-500 sm:inline" title={product.baseUrl}>
+            <span className="hidden max-w-[14rem] truncate font-mono text-[11px] text-zinc-500 2xl:inline" title={product.baseUrl}>
               {product.baseUrl}
             </span>
           ) : null}
@@ -773,7 +799,8 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-2">
+        {/* Settings never wrap or shrink; below xl their status words hide so the title keeps room. */}
+        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap max-xl:[&_.setting-value]:hidden">
           {product && canEdit ? (
             <>
               <LoginPanel
@@ -790,6 +817,12 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                   onError={setError}
                 />
               ) : null}
+              <SchedulesPanel
+                product={product}
+                folders={facets?.folders.map((folder) => folder.name) ?? []}
+                canManage={canManage}
+                onError={setError}
+              />
               {canManage ? (
                 <SlackPanel product={product} busy={busy} onSaved={(next) => setProduct(next)} onError={setError} />
               ) : null}
@@ -870,6 +903,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                   setTab("case");
                   setRun(null);
                 }}
+                onRecord={canRunProduct ? () => setRecording(true) : undefined}
                 onUpload={() => fileRef.current?.click()}
                 onSample={() => void importSampleCsv()}
                 onDeleteAll={() => void deleteAllCases()}
@@ -1136,6 +1170,31 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                 folders={productFolders}
                 readOnly={!canEdit}
                 onSaveCase={() => void saveCase()}
+                emptyState={
+                  product && facets
+                    ? (fallback) => (
+                        <GettingStarted
+                          product={product}
+                          caseCount={facets.total}
+                          ranCount={facets.total - facets.untested}
+                          canEdit={canEdit}
+                          canRun={canRunProduct}
+                          canManage={canManage}
+                          busy={busy || running || batchLive}
+                          onRecord={() => setRecording(true)}
+                          onWrite={() => {
+                            setDraft(emptyPrompt("/"));
+                            setSourceEnglish("");
+                            setSelection({ kind: "new-case" });
+                            setTab("case");
+                            setRun(null);
+                          }}
+                          onRunAll={() => void startBatch({ filtered: false })}
+                          fallback={fallback}
+                        />
+                      )
+                    : undefined
+                }
               />
             ) : null}
             {tab === "browser" ? (

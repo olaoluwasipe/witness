@@ -1305,7 +1305,7 @@ function parseTimeout(value: string | undefined) {
   return Number(trimmed);
 }
 
-function playwrightContextFromItem(item: ViewportItem): BrowserContextOptions {
+export function playwrightContextFromItem(item: ViewportItem): BrowserContextOptions {
   const named = item.playwrightDevice ? devices[item.playwrightDevice] : undefined;
   if (named) {
     return {

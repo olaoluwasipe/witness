@@ -1,9 +1,10 @@
 import { Queue } from "bullmq";
-import { RUNS_QUEUE, type RunJobData, type RunJobKind } from "@witnessai/schema";
+import { RECORD_QUEUE, RUNS_QUEUE, type RecordJobData, type RunJobData, type RunJobKind } from "@witnessai/schema";
 import { getRedis } from "@/lib/redis";
 
 declare global {
   var witnessRunsQueue: Queue<RunJobData> | undefined;
+  var witnessRecordQueue: Queue<RecordJobData> | undefined;
 }
 
 /** One queue per server process, on the shared Redis connection (kept across dev reloads). */
@@ -46,4 +47,12 @@ export async function cancelQueuedRun(runId: string) {
   if (state === "waiting" || state === "delayed" || state === "prioritized") {
     await job.remove();
   }
+}
+
+/** Start a recording's browser on the worker (its own queue, so it never waits behind runs). */
+export async function enqueueRecording(sessionId: string) {
+  if (!globalThis.witnessRecordQueue) {
+    globalThis.witnessRecordQueue = new Queue<RecordJobData>(RECORD_QUEUE, { connection: getRedis() });
+  }
+  await globalThis.witnessRecordQueue.add("record", { sessionId }, { jobId: sessionId, removeOnComplete: 20, removeOnFail: 20 });
 }
