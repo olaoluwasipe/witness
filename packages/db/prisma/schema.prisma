@@ -184,6 +184,13 @@ model Case {
   spec              Json
   specPromptVersion String?    @default("what-when-where.v1")
   status            CaseStatus @default(draft)
+  /// Explorer filter columns, kept in step with prompt/title/sourceEnglish by the database
+  /// trigger case_index_columns (migration 20261219170000). Never write these directly.
+  folder            String?
+  persona           String     @default("anonymous visitor")
+  severity          String?
+  category          String?
+  searchText        String     @default("")
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
   runs              Run[]

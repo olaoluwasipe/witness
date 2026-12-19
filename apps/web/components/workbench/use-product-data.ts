@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { legacyFolderOrderKey, readLegacyFolderOrder } from "./helpers";
-import type { Product, RunSummary } from "./types";
+import type { Product } from "./types";
 
 /**
- * The product, its explorer folder order, and its uploaded test files, plus targeted refreshes.
- * Loading is left to the caller so it can pick the first case once the product arrives.
+ * The product's settings, its explorer folder order, and its uploaded test files. Its cases are
+ * paged separately (use-case-list.ts).
  */
 export function useProductData(productId: string) {
   const [product, setProduct] = useState<Product | null>(null);
@@ -58,40 +58,6 @@ export function useProductData(productId: string) {
     return data;
   }, [productId, saveFolderOrder]);
 
-  /**
-   * Refresh run summaries for a few cases (run dots, run lists, batch progress) without
-   * reloading every case's prompt. Falls back to nothing on error; the next refresh catches up.
-   */
-  const refreshCaseRuns = useCallback(
-    async (caseIds: string[]) => {
-      const ids = [...new Set(caseIds)].slice(0, 100);
-      if (ids.length === 0) {
-        return;
-      }
-      const response = await fetch(
-        `/api/targets/${productId}/case-runs?ids=${ids.map(encodeURIComponent).join(",")}`,
-        { cache: "no-store" },
-      );
-      if (!response.ok) {
-        return;
-      }
-      const data = (await response.json()) as { cases?: Array<{ id: string; runs: RunSummary[] }> };
-      const runsByCase = new Map((data.cases ?? []).map((item) => [item.id, item.runs]));
-      setProduct((current) =>
-        current
-          ? {
-              ...current,
-              cases: current.cases.map((item) => {
-                const runs = runsByCase.get(item.id);
-                return runs ? { ...item, runs } : item;
-              }),
-            }
-          : current,
-      );
-    },
-    [productId],
-  );
-
   const loadTestFiles = useCallback(async () => {
     const response = await fetch(`/api/targets/${productId}/files`, { cache: "no-store" });
     if (!response.ok) {
@@ -108,7 +74,6 @@ export function useProductData(productId: string) {
     setFolderOrder,
     saveFolderOrder,
     loadProduct,
-    refreshCaseRuns,
     testFiles,
     setTestFiles,
     loadTestFiles,

@@ -9,13 +9,39 @@ export type RunSummary = {
   retryOfId?: string | null;
 };
 
+/** An explorer row from GET /api/targets/:id/cases: no prompt or English until opened. */
 export type ProductCase = {
   id: string;
   title: string;
   status: string;
+  externalId: string | null;
+  folder: string | null;
+  persona: string;
+  severity: string | null;
+  category: string | null;
+  createdAt: string;
+  runs: RunSummary[];
+};
+
+/** The open case, from GET /api/cases/:id. */
+export type CaseDetail = {
+  id: string;
+  title: string;
+  folder: string | null;
   prompt: CasePrompt;
   sourceEnglish: string;
-  runs: RunSummary[];
+};
+
+/** GET /api/targets/:id/cases?view=facets */
+export type CaseFacets = {
+  total: number;
+  untested: number;
+  matching: number;
+  folders: Array<{ name: string; count: number }>;
+  ungrouped: number;
+  allFolders: string[];
+  personas: string[];
+  categories: string[];
 };
 
 export type Product = {
@@ -26,7 +52,6 @@ export type Product = {
   viewport: ViewportCatalog;
   showCursor: boolean;
   folderOrder?: string[];
-  cases: ProductCase[];
   role?: string;
   canRun?: boolean;
   canEdit?: boolean;

@@ -2,7 +2,7 @@
 
 ## What it does
 
-Queue many cases on a product and watch them run one at a time. **Run all**, **Run visible** (search + persona), **Run untested** (latest run is not passed), and **Run** on a folder header all enqueue the matching cases. The header shows progress (`4/12 · 3 passed · 1 failed`). **Stop** cancels the current run and the rest of the queue.
+Queue many cases on a product and watch them run one at a time. **Run all**, **Run visible** (search + persona), **Run untested** (latest run is not passed), and **Run** on a folder header all enqueue the matching cases. The server picks them with the explorer's search and filters, so a batch covers matches in folders that are collapsed or not yet paged in. The header shows progress (`4/12 · 3 passed · 1 failed`). **Stop** cancels the current run and the rest of the queue.
 
 The worker still runs one job at a time, so named logins keep a single Playwright session.
 
@@ -13,7 +13,7 @@ Anyone with a folder of cases (RBAC, UI) who does not want to click **Run case**
 ## How to try it
 
 1. Open a product with several cases. Optionally search or pick a persona.
-2. Click **Run visible**, **Run all**, **Run untested**, or **Run** on a folder. More than eight cases asks to confirm. At most 100 cases per batch.
+2. Click **Run visible**, **Run all**, **Run untested**, or **Run** on a folder. More than eight cases asks to confirm. At most 100 cases per batch; past that, Witness says how many match so you can narrow the search.
 3. The Browser tab follows the live run. Header counts tick as each case finishes.
 4. Click **Stop**. Remaining queued runs become `cancelled`.
 

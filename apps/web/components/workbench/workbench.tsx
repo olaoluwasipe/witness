@@ -1,16 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { CASE_SEVERITIES, type CasePrompt } from "@witnessai/schema";
 import { emptyPrompt } from "@/components/case-form";
 import { FilesPanel } from "@/components/files-panel";
 import { UserMenu } from "@/components/user-menu";
 import { useBatchSync, useRunPolling } from "./use-run-polling";
-import { useCaseFilters } from "./use-case-filters";
+import { ALL_GROUP, UNGROUPED_GROUP, useCaseList, type ScopeKey } from "./use-case-list";
 import { useProductData } from "./use-product-data";
 import { forgetProduct, rememberProduct } from "@/lib/recents";
-import type { ProductCase, Run, Selection, EditorTab } from "./types";
+import type { CaseDetail, ProductCase, Run, Selection, EditorTab } from "./types";
 import { postCases, patchCase } from "./api";
 import { CaseExplorerActions, FolderHeader, ExplorerCase } from "./explorer";
 import { CasePane, EditorTabButton } from "./case-pane";
@@ -27,7 +27,6 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     setFolderOrder,
     saveFolderOrder,
     loadProduct,
-    refreshCaseRuns,
     testFiles,
     setTestFiles,
     loadTestFiles,
@@ -52,15 +51,6 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   useEffect(() => {
     rememberProduct(productId);
     void loadProduct()
-      .then((loaded) => {
-        setSelection((current) => {
-          if (current) {
-            return current;
-          }
-          const first = loaded.cases[0];
-          return first ? { kind: "case", caseId: first.id } : null;
-        });
-      })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : "Load failed");
       });
@@ -83,20 +73,78 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     setSeverityFilter,
     categoryFilter,
     setCategoryFilter,
-    visibleCases,
+    searching,
+    facets,
     folderGroups,
+    loadedCases,
     personaOptions,
     categoryOptions,
     productFolders,
-    untestedCases,
-  } = useCaseFilters(product, folderOrder);
+    listError,
+    reload: reloadCases,
+    loadGroup,
+    refreshCaseRuns,
+    moveRowLocally,
+    revealCase,
+    fetchCaseIds,
+  } = useCaseList(product, folderOrder, collapsedFolders);
 
-  const selectedCase = useMemo(() => {
-    if (!product || !selection || !("caseId" in selection)) {
-      return null;
+  const selectedCaseId = selection && "caseId" in selection ? selection.caseId : null;
+  const [selectedCase, setSelectedCase] = useState<CaseDetail | null>(null);
+
+  async function fetchCaseDetail(caseId: string) {
+    const response = await fetch(`/api/cases/${caseId}`, { cache: "no-store" });
+    const data = (await response.json().catch(() => ({}))) as CaseDetail & { error?: string };
+    if (!response.ok) {
+      throw new Error(data.error ?? "Could not load the case");
     }
-    return product.cases.find((item) => item.id === selection.caseId) ?? null;
-  }, [product, selection]);
+    return data;
+  }
+
+  // The open case's prompt and English load on selection; rows carry only what the list shows.
+  useEffect(() => {
+    setSelectedCase((current) => (current?.id === selectedCaseId ? current : null));
+    if (!selectedCaseId) {
+      return;
+    }
+    let cancelled = false;
+    void fetchCaseDetail(selectedCaseId)
+      .then((detail) => {
+        if (!cancelled) {
+          setSelectedCase(detail);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Could not load the case");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedCaseId]);
+
+  // The open case always has a row, even when it is past the loaded pages.
+  useEffect(() => {
+    if (selectedCaseId && facets && !loadedCases.some((item) => item.id === selectedCaseId)) {
+      void revealCase(selectedCaseId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-check when the selection or list resets
+  }, [selectedCaseId, facets]);
+
+  // Nothing selected yet (first load): open the first case the explorer shows.
+  useEffect(() => {
+    if (selection || !facets) {
+      return;
+    }
+    const first = folderGroups.hasFolders
+      ? (folderGroups.folders.map((folder) => folder.group?.cases[0]).find(Boolean) ??
+        folderGroups.ungrouped.group?.cases[0])
+      : folderGroups.flat?.cases[0];
+    if (first) {
+      setSelection({ kind: "case", caseId: first.id });
+    }
+  }, [selection, facets, folderGroups]);
 
   function toggleFolderCollapsed(name: string) {
     setCollapsedFolders((current) => {
@@ -137,7 +185,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   const { run, setRun, poll } = useRunPolling({ selectedRunId, selection, refreshCaseRuns, setError });
   const runId = run?.id;
   const runStatus = run?.status;
-  const [batch, setBatch] = useBatchSync(run, product);
+  const [batch, setBatch] = useBatchSync(run, loadedCases);
 
   useEffect(() => {
     if (!batch || batch.stopped || !runId || !runStatus || !TERMINAL_RUN_STATUSES.includes(runStatus)) {
@@ -178,8 +226,11 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       const id = existingId
         ? await patchCase(existingId, draft, sourceEnglish)
         : (await postCases(productId, { prompt: draft, sourceEnglish }))[0];
-      await loadProduct();
+      await reloadCases();
       if (id) {
+        if (id === existingId) {
+          setSelectedCase(await fetchCaseDetail(id));
+        }
         setSelection({ kind: "case", caseId: id });
         setTab("case");
       }
@@ -197,7 +248,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       const text = await file.text();
       const payload = isCsvFile(file, text) ? { csv: text } : (JSON.parse(text) as unknown);
       const created = await postCases(productId, payload);
-      await loadProduct();
+      await reloadCases();
       if (created[0]) {
         setSelection({ kind: "case", caseId: created[0] });
         setTab("case");
@@ -219,7 +270,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       }
       const csv = await response.text();
       const created = await postCases(productId, { csv, skipExisting: true });
-      await loadProduct();
+      await reloadCases();
       if (created[0]) {
         setSelection({ kind: "case", caseId: created[0] });
         setTab("case");
@@ -238,15 +289,17 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     setBusy(true);
     setError(null);
     try {
-      const prompt = duplicatePrompt(
-        testCase.prompt,
-        nextCopyTitle(
-          testCase.title,
-          product.cases.map((item) => item.title),
-        ),
-      );
+      const [detail, titles] = await Promise.all([
+        fetchCaseDetail(testCase.id),
+        fetch(`/api/targets/${productId}/cases?view=titles&q=${encodeURIComponent(testCase.title)}`, {
+          cache: "no-store",
+        })
+          .then((response) => response.json() as Promise<{ titles?: string[] }>)
+          .then((data) => data.titles ?? []),
+      ]);
+      const prompt = duplicatePrompt(detail.prompt, nextCopyTitle(testCase.title, titles));
       const created = await postCases(productId, { prompt });
-      await loadProduct();
+      await reloadCases();
       if (created[0]) {
         setDraft(copyPrompt(prompt));
         setSourceEnglish("");
@@ -261,7 +314,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     }
   }
 
-  async function deleteCase(testCase: ProductCase) {
+  async function deleteCase(testCase: { id: string; title: string }) {
     const confirmed = window.confirm(
       `Delete “${testCase.title}” and its runs and videos? This cannot be undone.`,
     );
@@ -276,9 +329,8 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       if (!response.ok) {
         throw new Error(data.error ?? "Could not delete case");
       }
-      const loaded = await loadProduct();
+      const next = await reloadCases();
       setRun(null);
-      const next = loaded.cases[0];
       setSelection(next ? { kind: "case", caseId: next.id } : { kind: "new-case" });
       if (!next) {
         setDraft(emptyPrompt("/"));
@@ -293,10 +345,10 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   }
 
   async function deleteAllCases() {
-    if (!product || product.cases.length === 0) {
+    if (!product || !facets || facets.total === 0) {
       return;
     }
-    const count = product.cases.length;
+    const count = facets.total;
     const confirmed = window.confirm(
       `Delete all ${count} test case${count === 1 ? "" : "s"} on this product, plus their runs and videos? This cannot be undone.`,
     );
@@ -311,7 +363,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       if (!response.ok) {
         throw new Error(data.error ?? "Could not delete test cases");
       }
-      await loadProduct();
+      await reloadCases();
       setRun(null);
       setBatch(null);
       setSelection({ kind: "new-case" });
@@ -329,8 +381,9 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     if (!product) {
       return;
     }
+    const caseTotal = facets?.total ?? 0;
     const typed = window.prompt(
-      `Delete the product “${product.name}” with ${product.cases.length === 1 ? "its 1 test case" : `all ${product.cases.length} test cases`}, their runs and videos, saved logins, and files? This cannot be undone.\n\nType the product name to confirm.`,
+      `Delete the product “${product.name}” with ${caseTotal === 1 ? "its 1 test case" : `all ${caseTotal} test cases`}, their runs and videos, saved logins, and files? This cannot be undone.\n\nType the product name to confirm.`,
     );
     if (typed === null) {
       return;
@@ -396,24 +449,32 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     }
   }
 
-  async function startBatch(cases: ProductCase[]) {
-    if (cases.length === 0) {
+  async function startBatch(scope: { key?: ScopeKey; filtered: boolean; untested?: boolean }) {
+    setError(null);
+    let ids: string[];
+    try {
+      const found = await fetchCaseIds(scope);
+      if (found.total > 100) {
+        setError(`Run at most 100 cases at a time (${found.total} match). Narrow it with search, filters, or a folder.`);
+        return;
+      }
+      ids = found.ids;
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not list cases");
       return;
     }
-    if (cases.length > 100) {
-      setError("Run at most 100 cases at a time");
+    if (ids.length === 0) {
       return;
     }
-    if (cases.length > 8 && !window.confirm(`Run ${cases.length} cases? They queue and run one at a time.`)) {
+    if (ids.length > 8 && !window.confirm(`Run ${ids.length} cases? They queue and run one at a time.`)) {
       return;
     }
     setBusy(true);
-    setError(null);
     try {
       const response = await fetch(`/api/targets/${productId}/runs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ caseIds: cases.map((item) => item.id) }),
+        body: JSON.stringify({ caseIds: ids }),
       });
       const data = (await response.json()) as {
         runs?: Array<{ id: string; caseId: string; status: string }>;
@@ -445,7 +506,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     }
   }
 
-  async function runCase(testCase: ProductCase) {
+  async function runCase(testCase: { id: string }) {
     setBusy(true);
     setError(null);
     setBatch(null);
@@ -489,10 +550,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   }
 
   async function moveCaseToFolder(caseId: string, folder: string | null) {
-    if (!product) {
-      return;
-    }
-    const testCase = product.cases.find((item) => item.id === caseId);
+    const testCase = loadedCases.find((item) => item.id === caseId);
     if (!testCase) {
       return;
     }
@@ -501,22 +559,8 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     if (current.toLowerCase() === next.toLowerCase()) {
       return;
     }
-    const prompt = copyPrompt(testCase.prompt);
-    if (next) {
-      prompt.when.folder = next;
-    } else {
-      delete prompt.when.folder;
-    }
-    setProduct((currentProduct) => {
-      if (!currentProduct) {
-        return currentProduct;
-      }
-      return {
-        ...currentProduct,
-        cases: currentProduct.cases.map((item) => (item.id === caseId ? { ...item, prompt } : item)),
-      };
-    });
-    if (selection && "caseId" in selection && selection.caseId === caseId) {
+    moveRowLocally(caseId, next || null);
+    if (selectedCaseId === caseId) {
       setDraft((currentDraft) => {
         const updated = copyPrompt(currentDraft);
         if (next) {
@@ -528,11 +572,18 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       });
     }
     try {
-      await patchCase(caseId, prompt, testCase.sourceEnglish);
+      const detail = await fetchCaseDetail(caseId);
+      const prompt = copyPrompt(detail.prompt);
+      if (next) {
+        prompt.when.folder = next;
+      } else {
+        delete prompt.when.folder;
+      }
+      await patchCase(caseId, prompt, detail.sourceEnglish);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Could not move case");
-      await loadProduct().catch(() => undefined);
     }
+    await reloadCases();
   }
 
   function handleGroupDragOver(event: DragEvent<HTMLDivElement>, key: string) {
@@ -587,8 +638,6 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
         dragging={dragging?.kind === "case" && dragging.id === testCase.id}
         onToggleRuns={() => toggleCaseExpanded(testCase.id)}
         onSelectCase={() => {
-          setDraft(copyPrompt(testCase.prompt));
-          setSourceEnglish(testCase.sourceEnglish);
           setSelection({ kind: "case", caseId: testCase.id });
           setTab("case");
           setRun(null);
@@ -611,6 +660,34 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
         }}
         onDragEnd={clearDrag}
       />
+    );
+  }
+
+  function groupRows(
+    key: ScopeKey,
+    group: { cases: ProductCase[]; nextCursor: string | null; loading: boolean } | null,
+    count: number,
+    depth: number,
+  ) {
+    if (!group || (group.loading && group.cases.length === 0)) {
+      return <p className={`py-1 text-[11px] text-zinc-600 ${depth ? "pl-7" : "px-3"}`}>Loading…</p>;
+    }
+    return (
+      <>
+        {group.cases.map((testCase) => caseNode(testCase, depth))}
+        {group.nextCursor ? (
+          <button
+            type="button"
+            disabled={group.loading}
+            onClick={() => void loadGroup(key, true)}
+            className={`w-full py-1 text-left text-[11px] text-zinc-500 hover:text-zinc-200 disabled:opacity-50 ${
+              depth ? "pl-7" : "px-3"
+            }`}
+          >
+            {group.loading ? "Loading…" : `Show more (${count - group.cases.length} left)`}
+          </button>
+        ) : null}
+      </>
     );
   }
 
@@ -732,7 +809,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
             </span>
             {canEdit ? (
               <CaseExplorerActions
-                canDeleteAll={Boolean(product && product.cases.length > 0)}
+                canDeleteAll={Boolean(facets && facets.total > 0)}
                 deleteDisabled={busy || running || batchLive}
                 sampleDisabled={busy}
                 onAdd={() => {
@@ -762,7 +839,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
               event.target.value = "";
             }}
           />
-          {product && product.cases.length > 0 ? (
+          {product && facets && facets.total > 0 ? (
             <div className="flex flex-col gap-2 border-b border-zinc-800 px-3 py-2">
               <div className="flex items-center gap-2">
                 <input
@@ -841,25 +918,25 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
               <div className="flex flex-wrap gap-x-3 gap-y-1">
                 <button
                   type="button"
-                  disabled={busy || running || batchLive || !canRun || product.cases.length === 0}
+                  disabled={busy || running || batchLive || !canRun || facets.total === 0}
                   className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-                  onClick={() => void startBatch(product.cases)}
+                  onClick={() => void startBatch({ filtered: false })}
                 >
                   Run all
                 </button>
                 <button
                   type="button"
-                  disabled={busy || running || batchLive || !canRun || visibleCases.length === 0}
+                  disabled={busy || running || batchLive || !canRun || searching || facets.matching === 0}
                   className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-                  onClick={() => void startBatch(visibleCases)}
+                  onClick={() => void startBatch({ filtered: true })}
                 >
                   Run visible
                 </button>
                 <button
                   type="button"
-                  disabled={busy || running || batchLive || !canRun || untestedCases.length === 0}
+                  disabled={busy || running || batchLive || !canRun || facets.untested === 0}
                   className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-                  onClick={() => void startBatch(untestedCases)}
+                  onClick={() => void startBatch({ filtered: false, untested: true })}
                 >
                   Run untested
                 </button>
@@ -867,13 +944,21 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-auto py-1">
-            {!product ? (
-              <p className="px-3 py-2 text-xs text-zinc-500">Loading…</p>
-            ) : product.cases.length === 0 ? (
+            {listError ? (
+              <p className="px-3 py-2 text-xs text-red-300" role="alert">
+                {listError}{" "}
+                <button type="button" className="underline" onClick={() => void reloadCases()}>
+                  Retry
+                </button>
+              </p>
+            ) : null}
+            {!product || !facets ? (
+              listError ? null : <p className="px-3 py-2 text-xs text-zinc-500">Loading…</p>
+            ) : facets.total === 0 ? (
               <p className="px-3 py-2 text-xs text-zinc-500">
                 No cases yet. Paste English, add a case, or upload a CSV.
               </p>
-            ) : visibleCases.length === 0 ? (
+            ) : facets.matching === 0 ? (
               <p className="px-3 py-2 text-xs text-zinc-500">
                 {personaFilter || severityFilter || categoryFilter
                   ? "No cases match those filters."
@@ -881,66 +966,68 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
               </p>
             ) : folderGroups.hasFolders ? (
               <>
-                {folderGroups.folders.map((group) => {
-                  const key = group.name.toLowerCase();
+                {folderGroups.folders.map((folder) => {
+                  const key = folder.key;
                   const collapsed = collapsedFolders.has(key);
                   return (
                     <div
                       key={key}
                       onDragOver={(event) => handleGroupDragOver(event, key)}
-                      onDrop={(event) => handleGroupDrop(event, key, group.name)}
+                      onDrop={(event) => handleGroupDrop(event, key, folder.name)}
                       className={dropKey === key ? "bg-zinc-800/80 ring-1 ring-inset ring-zinc-600" : undefined}
                     >
                       <FolderHeader
-                        name={group.name}
-                        count={group.cases.length}
+                        name={folder.name}
+                        count={folder.count}
                         collapsed={collapsed}
                         dropActive={dropKey === key}
                         reorderable={!busy && canEdit}
                         dragging={dragging?.kind === "folder" && dragging.name.toLowerCase() === key}
-                        runDisabled={busy || running || batchLive || !canRun || group.cases.length === 0}
-                        onToggle={() => toggleFolderCollapsed(group.name)}
-                        onRun={() => void startBatch(group.cases)}
+                        runDisabled={busy || running || batchLive || !canRun || searching || folder.count === 0}
+                        onToggle={() => toggleFolderCollapsed(folder.name)}
+                        onRun={() => void startBatch({ key, filtered: true })}
                         onFolderDragStart={(event) => {
-                          event.dataTransfer.setData(FOLDER_MIME, group.name);
-                          event.dataTransfer.setData("text/plain", `folder:${group.name}`);
+                          event.dataTransfer.setData(FOLDER_MIME, folder.name);
+                          event.dataTransfer.setData("text/plain", `folder:${folder.name}`);
                           event.dataTransfer.effectAllowed = "move";
-                          draggingRef.current = { kind: "folder", name: group.name };
-                          setDragging({ kind: "folder", name: group.name });
+                          draggingRef.current = { kind: "folder", name: folder.name };
+                          setDragging({ kind: "folder", name: folder.name });
                         }}
                         onDragEnd={clearDrag}
                       />
-                      {collapsed ? null : group.cases.map((testCase) => caseNode(testCase, 1))}
+                      {collapsed ? null : groupRows(key, folder.group, folder.count, 1)}
                     </div>
                   );
                 })}
-                {folderGroups.ungrouped.length > 0 || dragging?.kind === "case" ? (
+                {folderGroups.ungrouped.count > 0 || dragging?.kind === "case" ? (
                   <div
-                    onDragOver={(event) => handleGroupDragOver(event, "ungrouped")}
-                    onDrop={(event) => handleGroupDrop(event, "ungrouped", null)}
+                    onDragOver={(event) => handleGroupDragOver(event, UNGROUPED_GROUP)}
+                    onDrop={(event) => handleGroupDrop(event, UNGROUPED_GROUP, null)}
                     className={
-                      dropKey === "ungrouped" ? "bg-zinc-800/80 ring-1 ring-inset ring-zinc-600" : undefined
+                      dropKey === UNGROUPED_GROUP ? "bg-zinc-800/80 ring-1 ring-inset ring-zinc-600" : undefined
                     }
                   >
                     <FolderHeader
                       name="Ungrouped"
-                      count={folderGroups.ungrouped.length}
-                      collapsed={collapsedFolders.has("ungrouped")}
-                      dropActive={dropKey === "ungrouped"}
+                      count={folderGroups.ungrouped.count}
+                      collapsed={collapsedFolders.has(UNGROUPED_GROUP)}
+                      dropActive={dropKey === UNGROUPED_GROUP}
                       reorderable={false}
                       dragging={false}
-                      runDisabled={busy || running || batchLive || !canRun || folderGroups.ungrouped.length === 0}
-                      onToggle={() => toggleFolderCollapsed("ungrouped")}
-                      onRun={() => void startBatch(folderGroups.ungrouped)}
+                      runDisabled={
+                        busy || running || batchLive || !canRun || searching || folderGroups.ungrouped.count === 0
+                      }
+                      onToggle={() => toggleFolderCollapsed(UNGROUPED_GROUP)}
+                      onRun={() => void startBatch({ key: UNGROUPED_GROUP, filtered: true })}
                     />
-                    {collapsedFolders.has("ungrouped")
+                    {collapsedFolders.has(UNGROUPED_GROUP)
                       ? null
-                      : folderGroups.ungrouped.map((testCase) => caseNode(testCase, 1))}
+                      : groupRows(UNGROUPED_GROUP, folderGroups.ungrouped.group, folderGroups.ungrouped.count, 1)}
                   </div>
                 ) : null}
               </>
             ) : (
-              visibleCases.map((testCase) => caseNode(testCase, 0))
+              groupRows(ALL_GROUP, folderGroups.flat, facets.matching, 0)
             )}
           </div>
         </aside>

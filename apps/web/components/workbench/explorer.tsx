@@ -401,8 +401,8 @@ export function TreeButton({
 }
 
 export function caseRowMeta(testCase: ProductCase) {
-  const severity = testCase.prompt.when.severity;
-  const category = testCase.prompt.when.category?.trim();
+  const severity = testCase.severity;
+  const category = testCase.category?.trim();
   const flaky = caseHealth(testCase).flaky;
   if (!severity && !category && !flaky) {
     return undefined;

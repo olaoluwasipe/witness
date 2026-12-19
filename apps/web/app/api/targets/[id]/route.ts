@@ -7,7 +7,7 @@ import {
   parseViewportCatalog,
   redactLoginCatalog,
 } from "@witnessai/schema";
-import { revealPromptSecrets, revealSpecSecrets, sealLoginCatalog } from "@witnessai/schema/at-rest";
+import { sealLoginCatalog } from "@witnessai/schema/at-rest";
 import { z, ZodError } from "zod";
 import { AccessError, capabilities, requireTarget } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
@@ -35,27 +35,6 @@ export async function GET(
     const access = await requireTarget(id, "viewer");
     const target = await prisma.target.findUnique({
       where: { id: access.target.id },
-      include: {
-        cases: {
-          orderBy: { createdAt: "asc" },
-          // The explorer and case form use the prompt; the compiled spec is the worker's copy.
-          select: {
-            id: true,
-            title: true,
-            status: true,
-            externalId: true,
-            prompt: true,
-            sourceEnglish: true,
-            createdAt: true,
-            updatedAt: true,
-            runs: {
-              orderBy: { createdAt: "desc" },
-              take: 8,
-              select: { id: true, status: true, createdAt: true, attempt: true, retryOfId: true },
-            },
-          },
-        },
-      },
     });
     if (!target) {
       return NextResponse.json({ error: "Product not found" }, { status: 404 });
@@ -127,27 +106,6 @@ export async function PATCH(
     const target = await prisma.target.update({
       where: { id },
       data,
-      include: {
-        cases: {
-          orderBy: { createdAt: "asc" },
-          // The explorer and case form use the prompt; the compiled spec is the worker's copy.
-          select: {
-            id: true,
-            title: true,
-            status: true,
-            externalId: true,
-            prompt: true,
-            sourceEnglish: true,
-            createdAt: true,
-            updatedAt: true,
-            runs: {
-              orderBy: { createdAt: "desc" },
-              take: 8,
-              select: { id: true, status: true, createdAt: true, attempt: true, retryOfId: true },
-            },
-          },
-        },
-      },
     });
 
     return NextResponse.json(serializeTarget(target, access.role));
@@ -171,7 +129,6 @@ function serializeTarget<
   T extends {
     loginRecipe: unknown;
     viewport?: unknown;
-    cases?: Array<{ prompt: unknown; spec?: unknown }>;
   },
 >(target: T, role: import("@/lib/auth").Role) {
   const caps = capabilities(role);
@@ -179,11 +136,6 @@ function serializeTarget<
     ...target,
     loginRecipe: caps.canEdit ? redactLoginCatalog(target.loginRecipe) : null,
     viewport: parseViewportCatalog(target.viewport),
-    cases: target.cases?.map((testCase) => ({
-      ...testCase,
-      prompt: revealPromptSecrets(testCase.prompt, caps.canEdit),
-      ...("spec" in testCase ? { spec: revealSpecSecrets(testCase.spec, caps.canEdit) } : {}),
-    })),
     ...caps,
   };
 }

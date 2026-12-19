@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { LIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, syncBatchItem } from "./helpers";
-import type { Batch, Product, Run, Selection } from "./types";
+import type { Batch, ProductCase, Run, Selection } from "./types";
 
 /**
  * The run being viewed: fetched when the selection points at it, polled every second while it
@@ -93,7 +93,7 @@ export function useRunPolling({
 }
 
 /** A batch's per-run statuses, kept in step with the viewed run and the explorer's run lists. */
-export function useBatchSync(run: Run | null, product: Product | null) {
+export function useBatchSync(run: Run | null, cases: ProductCase[]) {
   const [batch, setBatch] = useState<Batch | null>(null);
 
   useEffect(() => {
@@ -104,15 +104,12 @@ export function useBatchSync(run: Run | null, product: Product | null) {
   }, [run]);
 
   useEffect(() => {
-    if (!product) {
-      return;
-    }
     setBatch((current) => {
       if (!current) {
         return current;
       }
       let next = current;
-      for (const testCase of product.cases) {
+      for (const testCase of cases) {
         for (const summary of testCase.runs) {
           const updated = syncBatchItem(next, summary.id, summary.status);
           if (updated !== next) {
@@ -122,7 +119,7 @@ export function useBatchSync(run: Run | null, product: Product | null) {
       }
       return next;
     });
-  }, [product]);
+  }, [cases]);
 
   return [batch, setBatch] as const;
 }

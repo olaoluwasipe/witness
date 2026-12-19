@@ -141,28 +141,8 @@ export function runErrorCounts(run: Run | null) {
   return { flow, console: consoleCount, network, total: flow + consoleCount + network };
 }
 
-export function caseFolderName(testCase: ProductCase) {
-  return testCase.prompt.when.folder?.trim() ?? "";
-}
-
-export function casePersonaLabel(testCase: ProductCase) {
-  const persona = testCase.prompt.when.persona;
-  return isAnonymousPersona(persona) ? "anonymous visitor" : (persona?.trim() || "anonymous visitor");
-}
-
-export function uniqueFolderNames(cases: ProductCase[]) {
-  const names = new Map<string, string>();
-  for (const item of cases) {
-    const folder = caseFolderName(item);
-    if (!folder) {
-      continue;
-    }
-    const key = folder.toLowerCase();
-    if (!names.has(key)) {
-      names.set(key, folder);
-    }
-  }
-  return [...names.values()].sort((a, b) => a.localeCompare(b));
+export function caseFolderName(testCase: { folder: string | null }) {
+  return testCase.folder?.trim() ?? "";
 }
 
 export const CASE_MIME = "application/x-witness-case";
@@ -212,22 +192,8 @@ export function moveFolderName(names: string[], from: string, to: string) {
   return next;
 }
 
-export function uniqueCategoryLabels(cases: ProductCase[]) {
-  const names = new Map<string, string>();
-  for (const item of cases) {
-    const raw = item.prompt.when.category?.trim();
-    if (!raw) {
-      continue;
-    }
-    const key = raw.toLowerCase();
-    if (!names.has(key)) {
-      names.set(key, raw);
-    }
-  }
-  return [...names.values()].sort((a, b) => a.localeCompare(b));
-}
-
-export function uniquePersonaLabels(cases: ProductCase[], catalog: string[]) {
+/** Persona filter options: the cases' personas (from the server) plus the login catalog's. */
+export function uniquePersonaLabels(labels: string[], catalog: string[]) {
   const names = new Map<string, string>();
   function add(raw: string) {
     const label = isAnonymousPersona(raw) ? "anonymous visitor" : raw.trim();
@@ -239,8 +205,8 @@ export function uniquePersonaLabels(cases: ProductCase[], catalog: string[]) {
       names.set(key, label);
     }
   }
-  for (const item of cases) {
-    add(item.prompt.when.persona ?? "");
+  for (const label of labels) {
+    add(label);
   }
   for (const name of catalog) {
     add(name);

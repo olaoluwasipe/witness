@@ -11,11 +11,60 @@ import { persistCaseFields } from "@/lib/case-secrets";
 import { deleteProductCaseTree } from "@/lib/delete-cases";
 import { readCaseWrite } from "@/lib/case-write";
 import { revealPromptSecrets, revealSpecSecrets } from "@witnessai/schema/at-rest";
+import {
+  caseFacets,
+  caseTitlesLike,
+  CaseListError,
+  listCaseIds,
+  listCasePage,
+  readCaseListParams,
+} from "@/lib/case-list";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type CaseWrite = { prompt: CasePrompt; sourceEnglish?: string; externalId?: string };
+
+/**
+ * The explorer's case list, searched and filtered on the server.
+ * - default: one page of rows (no prompt or English) with recent runs; `cursor` for the next.
+ * - `view=facets`: folder counts for the filters, filter options, totals.
+ * - `view=ids`: matching ids for a batch (first 500, plus the total).
+ * - `view=titles&q=`: titles containing q, for naming a duplicate.
+ * Filters: `q`, `persona`, `severity`, `category`; scope: `folder=<name>` or `ungrouped`;
+ * `untested=1` keeps cases whose latest run did not pass.
+ */
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await context.params;
+    const { target } = await requireTarget(id, "viewer");
+    const searchParams = new URL(request.url).searchParams;
+    const params = readCaseListParams(searchParams);
+    const view = searchParams.get("view");
+    const headers = { "Cache-Control": "no-store" };
+    if (view === "facets") {
+      return NextResponse.json(await caseFacets(target.id, params.filters), { headers });
+    }
+    if (view === "ids") {
+      return NextResponse.json(
+        await listCaseIds({ targetId: target.id, filters: params.filters, folder: params.folder, untested: params.untested }),
+        { headers },
+      );
+    }
+    if (view === "titles") {
+      return NextResponse.json({ titles: await caseTitlesLike(target.id, params.filters.q) }, { headers });
+    }
+    if (view) {
+      return NextResponse.json({ error: "view must be facets, ids, or titles" }, { status: 400 });
+    }
+    return NextResponse.json(await listCasePage({ targetId: target.id, ...params }), { headers });
+  } catch (error) {
+    if (error instanceof CaseListError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
+    return accessResponse(error) ?? NextResponse.json({ error: "Could not load cases" }, { status: 500 });
+  }
+}
 
 export async function POST(
   request: Request,

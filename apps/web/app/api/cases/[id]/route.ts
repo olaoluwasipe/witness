@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
 import { casePromptSchema } from "@witnessai/schema";
-import { requireCase } from "@/lib/auth";
+import { capabilities, requireCase } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
 import { persistCaseFields } from "@/lib/case-secrets";
 import { readCaseWrite } from "@/lib/case-write";
@@ -10,6 +10,32 @@ import { revealPromptSecrets, revealSpecSecrets } from "@witnessai/schema/at-res
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+/** One case for the editor: its prompt and English (secrets shown to editors only), no spec. */
+export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await context.params;
+    const { testCase, role } = await requireCase(id, "viewer");
+    const { canEdit } = capabilities(role);
+    return NextResponse.json(
+      {
+        id: testCase.id,
+        targetId: testCase.targetId,
+        title: testCase.title,
+        status: testCase.status,
+        externalId: testCase.externalId,
+        folder: testCase.folder,
+        prompt: revealPromptSecrets(testCase.prompt, canEdit),
+        sourceEnglish: testCase.sourceEnglish,
+        createdAt: testCase.createdAt,
+        updatedAt: testCase.updatedAt,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  } catch (error) {
+    return accessResponse(error) ?? NextResponse.json({ error: "Could not load the case" }, { status: 500 });
+  }
+}
 
 export async function PATCH(
   request: Request,

@@ -2,7 +2,7 @@
 
 ## What it does
 
-While a run is queued or running, the workbench fetches `GET /api/runs/:id` about once a second. That payload is status, steps, artifacts, and error fields — not `trace` or `specSnapshot`. A blip (503, network) keeps the last run in view and shows **Reconnecting to run…**. After three failures it shows the API error. The next successful poll clears that banner. Auth and missing-run errors (401/403/404) show immediately. The live browser is not polled: it streams frames from `GET /api/runs/:id/frames` (Server-Sent Events, one connection per viewer, `end` when the browser closes). When a run starts or finishes, the explorer refreshes only that case's run list from `GET /api/targets/:id/case-runs?ids=…` instead of reloading the product.
+While a run is queued or running, the workbench fetches `GET /api/runs/:id` about once a second. That payload is status, steps, artifacts, and error fields — not `trace` or `specSnapshot`. A blip (503, network) keeps the last run in view and shows **Reconnecting to run…**. After three failures it shows the API error. The next successful poll clears that banner. Auth and missing-run errors (401/403/404) show immediately. The live browser is not polled: it streams frames from `GET /api/runs/:id/frames` (Server-Sent Events, one connection per viewer, `end` when the browser closes). When a run starts or finishes, the explorer refreshes only that case's run list from `GET /api/targets/:id/case-runs?ids=…` instead of reloading the case list.
 
 ## Who uses it
 

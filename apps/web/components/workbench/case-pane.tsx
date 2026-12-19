@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { parseViewportCatalog, type CasePrompt } from "@witnessai/schema";
 import { CaseForm, ensureStepIds } from "@/components/case-form";
-import type { ProductCase, Product, Selection } from "./types";
+import type { Product, Selection, CaseDetail } from "./types";
 
 export function CasePane({
   selection,
@@ -21,7 +21,7 @@ export function CasePane({
 }: {
   selection: Selection | null;
   product: Product | null;
-  testCase: ProductCase | null;
+  testCase: CaseDetail | null;
   draft: CasePrompt;
   setDraft: (prompt: CasePrompt) => void;
   sourceEnglish: string;
