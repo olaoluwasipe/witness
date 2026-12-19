@@ -3,13 +3,13 @@ import { suiteSummaryMarkdown, type SuiteSummaryLinks } from "@witnessai/schema"
 import { createRunShare, isShareDays } from "@/lib/run-share";
 import { requireSuiteRun } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
-import { loadSuiteRun, serializeSuiteRun, syncSuiteRunStatus } from "@/lib/suite-run";
+import { loadBatchProgress, loadSuiteRun, serializeSuiteRun, syncSuiteRunStatus } from "@/lib/suite-run";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 /**
- * JSON by default; `?format=markdown` gives a summary ready to post as a pull-request comment.
+ * JSON by default; `?view=progress` is the compact per-case status list a workbench batch polls; `?format=markdown` gives a summary ready to post as a pull-request comment.
  * `&share=1|7|30` (members) also creates read-only links for failed and flaky runs, so the comment
  * can link each video and show a screenshot that stays loadable for that many days.
  */
@@ -26,6 +26,10 @@ export async function GET(
     }
     const access = await requireSuiteRun(id, shareDays ? "member" : "viewer");
     const found = access.suiteRun;
+    // `?view=progress`: per-case run ids and statuses only, for the workbench to poll a batch.
+    if (params.get("view") === "progress") {
+      return NextResponse.json(await loadBatchProgress(found.id), { headers: { "Cache-Control": "no-store" } });
+    }
     await syncSuiteRunStatus(found.id).catch(() => undefined);
     const loaded = await loadSuiteRun(found.id);
     if (!loaded) {

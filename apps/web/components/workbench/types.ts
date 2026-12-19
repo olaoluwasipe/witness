@@ -52,6 +52,8 @@ export type Product = {
   viewport: ViewportCatalog;
   showCursor: boolean;
   folderOrder?: string[];
+  /** Admins only: whether CI suite results go to Slack (the webhook itself stays on the server). */
+  slack?: { configured: boolean; notify: "failures" | "all" };
   role?: string;
   canRun?: boolean;
   canEdit?: boolean;
@@ -68,6 +70,8 @@ export type Step = {
   ok: boolean;
   error: string | null;
   screenshotArtifactId: string | null;
+  /** Near matches on the page when the target was not found. */
+  suggestions?: Array<{ target: string; kind: string; score: number }> | null;
 };
 
 export type Artifact = {
@@ -112,4 +116,5 @@ export type EditorTab = "case" | "browser" | "video";
 
 export type BatchItem = { caseId: string; runId: string; status: string };
 
-export type Batch = { items: BatchItem[]; stopped: boolean };
+/** A queue of runs started together. suiteRunId: the server-side batch (resumable, stoppable). */
+export type Batch = { items: BatchItem[]; stopped: boolean; suiteRunId?: string };

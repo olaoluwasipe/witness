@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./at-rest": "./src/at-rest.ts"
+    "./at-rest": "./src/at-rest.ts",
+    "./share-token": "./src/share-token.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

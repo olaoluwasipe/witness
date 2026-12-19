@@ -426,3 +426,35 @@ export async function loadSuiteRun(id: string) {
 export function isParseUnavailable(error: unknown): error is ParseUnavailableError {
   return error instanceof ParseUnavailableError;
 }
+
+/**
+ * A workbench batch's progress: one item per case (its final attempt) in queue order, without
+ * steps or errors, so the page can poll it cheaply and resume it after a refresh.
+ */
+export async function loadBatchProgress(suiteRunId: string) {
+  const suiteRun = await prisma.suiteRun.findUnique({
+    where: { id: suiteRunId },
+    select: {
+      id: true,
+      status: true,
+      source: true,
+      createdAt: true,
+      runs: {
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true, caseId: true, status: true, retryOfId: true },
+      },
+    },
+  });
+  if (!suiteRun) {
+    return null;
+  }
+  return {
+    id: suiteRun.id,
+    status: suiteRun.status,
+    source: suiteRun.source,
+    createdAt: suiteRun.createdAt,
+    items: finalAttempts(suiteRun.runs).flatMap((run) =>
+      run.caseId ? [{ caseId: run.caseId, runId: run.id, status: run.status }] : [],
+    ),
+  };
+}

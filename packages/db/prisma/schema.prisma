@@ -97,21 +97,24 @@ model Invitation {
 }
 
 model Target {
-  id                 String     @id @default(uuid())
+  id                 String      @id @default(uuid())
   workspaceId        String
-  workspace          Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace          Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   name               String
   baseUrl            String
-  loginRecipe        Json       @default("{}")
-  viewport           Json       @default("{\"width\":1440,\"height\":900}")
-  timezone           String     @default("Africa/Lagos")
-  selectorPreference Json       @default("[\"data-testid\",\"data-test\",\"data-help\",\"aria\",\"text\"]")
-  waitStrategy       String     @default("load")
-  showCursor         Boolean    @default(false)
+  loginRecipe        Json        @default("{}")
+  viewport           Json        @default("{\"width\":1440,\"height\":900}")
+  timezone           String      @default("Africa/Lagos")
+  selectorPreference Json        @default("[\"data-testid\",\"data-test\",\"data-help\",\"aria\",\"text\"]")
+  waitStrategy       String      @default("load")
+  showCursor         Boolean     @default(false)
   /// Explorer folder order, shared by everyone on the product. Folders not listed sort A–Z after it.
-  folderOrder        String[]   @default([])
-  createdAt          DateTime   @default(now())
-  updatedAt          DateTime   @updatedAt
+  folderOrder        String[]    @default([])
+  /// Slack incoming webhook for CI suite results, sealed at rest (DATA_ENCRYPTION_KEY). Null: off.
+  slackWebhook       String?
+  slackNotify        SlackNotify @default(failures)
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
   cases              Case[]
   runs               Run[]
   suiteRuns          SuiteRun[]
@@ -144,29 +147,34 @@ model ApiToken {
 }
 
 model SuiteRun {
-  id               String    @id @default(uuid())
+  id               String         @id @default(uuid())
   workspaceId      String
-  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace        Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   targetId         String
-  target           Target    @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  target           Target         @relation(fields: [targetId], references: [id], onDelete: Cascade)
   idempotencyKey   String?
   requestHash      String
-  status           RunStatus @default(queued)
+  status           RunStatus      @default(queued)
   baseUrlOverride  String?
   /// Extra attempts for a failed or errored case (0–2). The suite result uses each case's last attempt.
-  retries          Int       @default(1)
+  retries          Int            @default(1)
+  /// Who started it: the API (CI, scripts) or a batch in the workbench (no retries, resumable).
+  source           SuiteRunSource @default(api)
+  /// Set once the Slack message for this result was sent (or skipped), so it goes out once.
+  notifiedAt       DateTime?
   createdById      String?
-  createdBy        User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy        User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
   createdByTokenId String?
-  createdByToken   ApiToken? @relation(fields: [createdByTokenId], references: [id], onDelete: SetNull)
+  createdByToken   ApiToken?      @relation(fields: [createdByTokenId], references: [id], onDelete: SetNull)
   startedAt        DateTime?
   finishedAt       DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
   runs             Run[]
 
   @@unique([workspaceId, idempotencyKey])
   @@index([targetId])
+  @@index([targetId, createdById, source, createdAt])
 }
 
 model Case {
@@ -246,6 +254,8 @@ model Step {
   url                  String?
   ok                   Boolean
   error                String?
+  /// Near matches on the page when the target was not found ([{ target, kind, score }]).
+  suggestions          Json?
   screenshotArtifactId String?
 
   @@index([runId])
@@ -278,4 +288,15 @@ model RunShare {
   createdAt    DateTime  @default(now())
 
   @@index([runId])
+}
+
+enum SuiteRunSource {
+  api
+  workbench
+}
+
+/// failures: failed suites, plus the first pass after a failure ("fixed"). all: every finished suite.
+enum SlackNotify {
+  failures
+  all
 }

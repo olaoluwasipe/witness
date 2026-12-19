@@ -214,16 +214,115 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   );
 }
 
+/**
+ * "Did you mean…" under a step whose target was not on the page. Members can point the case's
+ * step at a suggestion, then run the case again.
+ */
+function StepSuggestions({
+  step,
+  caseId,
+  canEdit,
+  onFixed,
+  onRunAgain,
+}: {
+  step: Step;
+  caseId: string | null;
+  canEdit: boolean;
+  onFixed?: () => void;
+  onRunAgain?: () => void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [fixed, setFixed] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const suggestions = step.suggestions ?? [];
+  if (suggestions.length === 0) {
+    return null;
+  }
+  const from = step.selector ?? "";
+
+  async function apply(target: string) {
+    if (!caseId || !step.intent) {
+      return;
+    }
+    setBusy(target);
+    setError(null);
+    try {
+      const response = await fetch(`/api/cases/${caseId}/retarget`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ stepId: step.intent, from, to: target }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not update the step");
+      }
+      setFixed(target);
+      onFixed?.();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not update the step");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  if (fixed) {
+    return (
+      <div className="mt-2 flex items-center justify-between gap-2 rounded border border-emerald-900/60 bg-emerald-950/30 px-2 py-1.5">
+        <p className="text-[11px] text-emerald-200">
+          Step now targets “{fixed}”.
+        </p>
+        {onRunAgain ? (
+          <button type="button" onClick={onRunAgain} className="shrink-0 text-[11px] font-medium text-emerald-200 hover:text-white">
+            Run again
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2">
+      <p className="text-[11px] text-zinc-500">Did you mean</p>
+      <ul className="mt-1 flex flex-col gap-1">
+        {suggestions.map((item) => (
+          <li key={item.target} className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-xs text-zinc-200" title={item.target}>
+              “{item.target}” <span className="text-[10px] text-zinc-500">{item.kind}</span>
+            </span>
+            {canEdit && caseId && step.intent && from ? (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void apply(item.target)}
+                className="shrink-0 rounded border border-zinc-700 px-1.5 py-0.5 text-[11px] text-zinc-300 hover:border-zinc-500 hover:text-white disabled:opacity-40"
+              >
+                {busy === item.target ? "Saving…" : "Use"}
+              </button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {error ? <p className="mt-1 text-[11px] text-red-300">{error}</p> : null}
+    </div>
+  );
+}
+
 export function ErrorDrawer({
   open,
   run,
   onClose,
   onSelectStep,
+  canEdit = false,
+  onStepFixed,
+  onRunAgain,
 }: {
   open: boolean;
   run: Run | null;
   onClose: () => void;
   onSelectStep: (stepId: string) => void;
+  canEdit?: boolean;
+  onStepFixed?: () => void;
+  onRunAgain?: () => void;
 }) {
   useEffect(() => {
     if (!open) {
@@ -285,8 +384,8 @@ export function ErrorDrawer({
                   </div>
                 ) : null}
                 {flowSteps.map((step) => (
+                  <div key={step.id}>
                   <div
-                    key={step.id}
                     className="flex items-start gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-2 hover:border-zinc-600"
                   >
                     <button
@@ -300,6 +399,18 @@ export function ErrorDrawer({
                       <p className="mt-1 text-xs leading-5 text-red-300">{step.error}</p>
                     </button>
                     <CopyButton text={flowErrorText(step)} />
+                  </div>
+                  {step.suggestions?.length ? (
+                    <div className="-mt-1 rounded-b-md border border-t-0 border-zinc-800 bg-zinc-950 px-2 pb-2">
+                      <StepSuggestions
+                        step={step}
+                        caseId={run?.caseId ?? null}
+                        canEdit={canEdit}
+                        onFixed={onStepFixed}
+                        onRunAgain={onRunAgain}
+                      />
+                    </div>
+                  ) : null}
                   </div>
                 ))}
               </ErrorSection>

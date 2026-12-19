@@ -13,6 +13,7 @@ import { AccessError, capabilities, requireTarget } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
 import { deleteProductTree } from "@/lib/delete-cases";
 import { deleteObject } from "@/lib/s3";
+import { checkSlackWebhook, sealSlackWebhook } from "@/lib/slack";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,6 +25,9 @@ const patchTargetSchema = z.object({
   showCursor: z.boolean().optional(),
   viewport: z.unknown().optional(),
   folderOrder: z.array(z.string().trim().min(1).max(200)).max(500).optional(),
+  /** Slack incoming webhook for CI suite results; null or "" turns alerts off. Admins only. */
+  slackWebhook: z.string().trim().max(500).nullable().optional(),
+  slackNotify: z.enum(["failures", "all"]).optional(),
 });
 
 export async function GET(
@@ -64,7 +68,8 @@ export async function PATCH(
       });
       return NextResponse.json(saved);
     }
-    if ((body.name || body.baseUrl) && !capabilities(access.role).canManage) {
+    const slackChange = body.slackWebhook !== undefined || body.slackNotify !== undefined;
+    if ((body.name || body.baseUrl || slackChange) && !capabilities(access.role).canManage) {
       throw new AccessError(403, "You do not have permission to do that");
     }
     const data: {
@@ -74,7 +79,21 @@ export async function PATCH(
       showCursor?: boolean;
       viewport?: ReturnType<typeof mergeViewportCatalog>;
       folderOrder?: string[];
+      slackWebhook?: string | null;
+      slackNotify?: "failures" | "all";
     } = {};
+    if (body.slackWebhook !== undefined) {
+      if (body.slackWebhook && !checkSlackWebhook(body.slackWebhook)) {
+        return NextResponse.json(
+          { error: "Use a Slack incoming webhook URL (https://hooks.slack.com/services/…)" },
+          { status: 400 },
+        );
+      }
+      data.slackWebhook = body.slackWebhook ? sealSlackWebhook(body.slackWebhook) : null;
+    }
+    if (body.slackNotify) {
+      data.slackNotify = body.slackNotify;
+    }
 
     if (body.name) {
       data.name = body.name;
@@ -129,11 +148,15 @@ function serializeTarget<
   T extends {
     loginRecipe: unknown;
     viewport?: unknown;
+    slackWebhook?: string | null;
+    slackNotify?: string;
   },
->(target: T, role: import("@/lib/auth").Role) {
+>({ slackWebhook, slackNotify, ...target }: T, role: import("@/lib/auth").Role) {
   const caps = capabilities(role);
   return {
     ...target,
+    // The webhook itself is a secret and never leaves the server.
+    slack: caps.canManage ? { configured: Boolean(slackWebhook), notify: slackNotify ?? "failures" } : undefined,
     loginRecipe: caps.canEdit ? redactLoginCatalog(target.loginRecipe) : null,
     viewport: parseViewportCatalog(target.viewport),
     ...caps,

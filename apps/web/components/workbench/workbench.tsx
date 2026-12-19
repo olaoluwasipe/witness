@@ -16,7 +16,7 @@ import { CaseExplorerActions, FolderHeader, ExplorerCase } from "./explorer";
 import { CasePane, EditorTabButton } from "./case-pane";
 import { BrowserPane, VideoPane, ErrorDrawer } from "./run-view";
 import { ShareMenu } from "./share-menu";
-import { CursorToggle, ViewportPanel, BaseUrlPanel, LoginPanel } from "./product-settings";
+import { CursorToggle, ViewportPanel, BaseUrlPanel, LoginPanel, SlackPanel } from "./product-settings";
 import { statusTone, severityTone, LIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, screenshotFor, isCsvFile, runErrorCounts, caseFolderName, CASE_MIME, FOLDER_MIME, moveFolderName, batchTally, copyPrompt, nextCopyTitle, duplicatePrompt } from "./helpers";
 
 export function Workbench({ productId, clerk }: { productId: string; clerk: boolean }) {
@@ -185,7 +185,37 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   const { run, setRun, poll } = useRunPolling({ selectedRunId, selection, refreshCaseRuns, setError });
   const runId = run?.id;
   const runStatus = run?.status;
-  const [batch, setBatch] = useBatchSync(run, loadedCases);
+  const [batch, setBatch] = useBatchSync(run, loadedCases, (caseIds) => void refreshCaseRuns(caseIds));
+
+  // After a refresh, pick up your batch on this product if it is still running.
+  const canRunProduct = product?.canRun === true;
+  useEffect(() => {
+    if (!canRunProduct) {
+      return;
+    }
+    let cancelled = false;
+    void fetch(`/api/targets/${productId}/runs`, { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { batch?: { id: string; items: Array<{ caseId: string; runId: string; status: string }> } | null } | null) => {
+        const active = data?.batch;
+        if (cancelled || !active || active.items.length === 0) {
+          return;
+        }
+        setBatch((current) => current ?? { suiteRunId: active.id, items: active.items, stopped: false });
+        const current =
+          active.items.find((item) => item.status === "running") ??
+          active.items.find((item) => LIVE_RUN_STATUSES.includes(item.status));
+        if (current) {
+          setExpandedCaseIds((ids) => new Set(ids).add(current.caseId));
+          setSelection({ kind: "run", caseId: current.caseId, runId: current.runId });
+          setTab("browser");
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [productId, canRunProduct, setBatch]);
 
   useEffect(() => {
     if (!batch || batch.stopped || !runId || !runStatus || !TERMINAL_RUN_STATUSES.includes(runStatus)) {
@@ -420,12 +450,22 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       return;
     }
     try {
+      // A server-side batch stops as a whole, which also stops runs the page never saw.
+      const suiteRunId = batch?.suiteRunId;
+      const stops = suiteRunId ? [`/api/suite-runs/${suiteRunId}/cancel`] : ids.map((id) => `/api/runs/${id}/cancel`);
+      const finalStatus = new Map<string, string>();
       await Promise.all(
-        ids.map(async (id) => {
-          const response = await fetch(`/api/runs/${id}/cancel`, { method: "POST" });
-          const data = (await response.json()) as { error?: string };
+        stops.map(async (url) => {
+          const response = await fetch(url, { method: "POST" });
+          const data = (await response.json()) as {
+            error?: string;
+            cases?: Array<{ runId: string; status: string }>;
+          };
           if (!response.ok) {
             throw new Error(data.error ?? "Could not stop the run");
+          }
+          for (const item of data.cases ?? []) {
+            finalStatus.set(item.runId, item.status);
           }
         }),
       );
@@ -436,11 +476,18 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
         return {
           ...current,
           stopped: true,
-          items: current.items.map((item) =>
-            TERMINAL_RUN_STATUSES.includes(item.status) ? item : { ...item, status: "cancelled" },
-          ),
+          // The server's word where it gave one (a run may have passed just before Stop).
+          items: current.items.map((item) => {
+            const status = finalStatus.get(item.runId);
+            if (status) {
+              return { ...item, status };
+            }
+            return TERMINAL_RUN_STATUSES.includes(item.status) ? item : { ...item, status: "cancelled" };
+          }),
         };
       });
+      // Fresh row run lists, so a stale "running" on a row cannot reopen the batch.
+      void refreshCaseRuns(batch ? batch.items.map((item) => item.caseId) : run?.caseId ? [run.caseId] : []);
       if (run && ids.includes(run.id)) {
         await poll(run.id);
       }
@@ -477,6 +524,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
         body: JSON.stringify({ caseIds: ids }),
       });
       const data = (await response.json()) as {
+        suiteRunId?: string;
         runs?: Array<{ id: string; caseId: string; status: string }>;
         error?: string;
       };
@@ -492,7 +540,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       if (!first) {
         throw new Error("Runs were not created");
       }
-      setBatch({ items, stopped: false });
+      setBatch({ items, stopped: false, suiteRunId: data.suiteRunId });
       await refreshCaseRuns(items.map((item) => item.caseId));
       setRun(null);
       setExpandedCaseIds((current) => new Set(current).add(first.caseId));
@@ -741,6 +789,9 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                   onSaved={(next) => setProduct(next)}
                   onError={setError}
                 />
+              ) : null}
+              {canManage ? (
+                <SlackPanel product={product} busy={busy} onSaved={(next) => setProduct(next)} onError={setError} />
               ) : null}
               <FilesPanel
                 productId={product.id}
@@ -1102,6 +1153,27 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
           <ErrorDrawer
             open={Boolean(run) && errorsOpen}
             run={run}
+            canEdit={canEdit}
+            onStepFixed={() => {
+              // The open case's form shows the new target.
+              if (selectedCaseId) {
+                void fetchCaseDetail(selectedCaseId)
+                  .then((detail) => {
+                    setSelectedCase(detail);
+                    setDraft(copyPrompt(detail.prompt));
+                    setSourceEnglish(detail.sourceEnglish);
+                  })
+                  .catch(() => undefined);
+              }
+            }}
+            onRunAgain={
+              canRun && run?.caseId
+                ? () => {
+                    setErrorsOpen(false);
+                    void runCase({ id: run.caseId as string });
+                  }
+                : undefined
+            }
             onClose={() => setErrorsOpen(false)}
             onSelectStep={(stepId) => {
               if (!selection || !("caseId" in selection) || !("runId" in selection)) {

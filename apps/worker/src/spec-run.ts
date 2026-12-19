@@ -24,6 +24,7 @@ import {
   type StepGuard,
   type TargetKind,
   type Trace,
+  type LocatorSuggestion,
   type TraceAction,
   type TraceActionType,
   type ViewportItem,
@@ -37,7 +38,7 @@ import {
 } from "./auth/recipes.js";
 import { createCancelWatch, RunCancelledError } from "./cancel.js";
 import { tryAcquirePersonaLock, type PersonaLock } from "./persona-lock.js";
-import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
+import { DEFAULT_SELECTOR_PREFERENCE, LocatorNotFoundError, resolveLocator } from "./locators.js";
 import { clickLocator, fillLocator, installPointer, movePointerTo } from "./pointer.js";
 import { startScreencast } from "./screencast.js";
 import { downloadToFile, isMissingObject, productFileKey, uploadFile, uploadJson } from "./s3.js";
@@ -434,6 +435,7 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
               screenshot,
               ok: false,
               error: message,
+              suggestions: error instanceof LocatorNotFoundError ? error.suggestions : undefined,
             }),
           );
           return false;
@@ -1116,6 +1118,7 @@ function makeAction(input: {
   ok: boolean;
   skipped?: boolean;
   error: string | null;
+  suggestions?: LocatorSuggestion[];
 }): TraceAction {
   return {
     index: input.index,
@@ -1131,6 +1134,7 @@ function makeAction(input: {
     ok: input.ok,
     skipped: input.skipped ?? false,
     error: input.error,
+    ...(input.suggestions && input.suggestions.length > 0 ? { suggestions: input.suggestions } : {}),
   };
 }
 
@@ -1196,6 +1200,7 @@ async function persistOutcome(input: {
         url: action.url,
         ok: action.ok,
         error: action.error,
+        suggestions: action.suggestions ?? undefined,
         screenshotArtifactId: action.screenshot
           ? (screenshotIds.get(action.screenshot) ?? null)
           : null,

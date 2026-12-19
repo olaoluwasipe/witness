@@ -714,3 +714,156 @@ export function LoginPanel({
     </div>
   );
 }
+
+/** Admins: the Slack incoming webhook that gets CI suite results, what to send, and a test. */
+export function SlackPanel({
+  product,
+  busy,
+  onSaved,
+  onError,
+}: {
+  product: Product;
+  busy: boolean;
+  onSaved: (product: Product) => void;
+  onError: (message: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [webhook, setWebhook] = useState("");
+  const [notify, setNotify] = useState<"failures" | "all">(product.slack?.notify ?? "failures");
+  const [note, setNote] = useState<string | null>(null);
+  const configured = Boolean(product.slack?.configured);
+
+  useEffect(() => {
+    setWebhook("");
+    setNote(null);
+    setNotify(product.slack?.notify ?? "failures");
+  }, [product.id, product.slack?.notify]);
+
+  async function patch(body: Record<string, unknown>, done: string) {
+    setSaving(true);
+    onError(null);
+    setNote(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = (await response.json()) as Product & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not save Slack settings");
+      }
+      onSaved(data);
+      setWebhook("");
+      setNote(done);
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : "Could not save Slack settings");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function sendTest() {
+    setSaving(true);
+    onError(null);
+    setNote(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}/slack-test`, { method: "POST" });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not send the test");
+      }
+      setNote("Test sent. Check the channel.");
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : "Could not send the test");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => setOpen((value) => !value)}
+        className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+      >
+        Slack
+        <span className={`ml-1.5 text-[10px] ${configured ? "text-emerald-300" : "text-zinc-600"}`}>
+          {configured ? "on" : "off"}
+        </span>
+      </button>
+      {open ? (
+        <form
+          className="absolute right-0 z-20 mt-2 w-[22rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void patch(
+              webhook.trim() ? { slackWebhook: webhook.trim(), slackNotify: notify } : { slackNotify: notify },
+              "Saved.",
+            );
+          }}
+        >
+          <p className="text-[11px] leading-snug text-zinc-400">
+            Posts CI suite results (the suite-runs API and scripts/witness-suite.sh) to a channel, with a watch
+            link and screenshot for each failure. Workbench runs never post.
+          </p>
+          <label className="mt-3 flex flex-col gap-1 text-[11px] text-zinc-500">
+            Incoming webhook URL
+            <input
+              type="password"
+              autoComplete="off"
+              value={webhook}
+              onChange={(event) => setWebhook(event.target.value)}
+              placeholder={configured ? "Saved. Paste a new one to replace it" : "https://hooks.slack.com/services/…"}
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            />
+          </label>
+          <label className="mt-2 flex flex-col gap-1 text-[11px] text-zinc-500">
+            Send
+            <select
+              value={notify}
+              onChange={(event) => setNotify(event.target.value as "failures" | "all")}
+              className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
+            >
+              <option value="failures">Failures, and the first pass after one</option>
+              <option value="all">Every result</option>
+            </select>
+          </label>
+          {note ? <p className="mt-2 text-[11px] text-emerald-300">{note}</p> : null}
+          <div className="mt-3 flex items-center gap-2">
+            <button
+              type="submit"
+              disabled={saving || (!configured && !webhook.trim())}
+              className="rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-950 disabled:opacity-40"
+            >
+              Save
+            </button>
+            {configured ? (
+              <>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void sendTest()}
+                  className="rounded-md px-2 py-1 text-xs text-zinc-300 hover:text-white disabled:opacity-40"
+                >
+                  Send test
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void patch({ slackWebhook: null }, "Slack alerts are off.")}
+                  className="ml-auto rounded-md px-2 py-1 text-xs text-zinc-500 hover:text-red-300 disabled:opacity-40"
+                >
+                  Turn off
+                </button>
+              </>
+            ) : null}
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}

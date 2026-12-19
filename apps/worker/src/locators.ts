@@ -1,5 +1,91 @@
 import type { Locator, Page } from "playwright";
-import { targetKindDef, type TargetKind } from "@witnessai/schema";
+import {
+  rankLocatorSuggestions,
+  targetKindDef,
+  type LocatorCandidate,
+  type LocatorSuggestion,
+  type TargetKind,
+} from "@witnessai/schema";
+
+/** A target that was not on the page, with the closest visible controls for "Did you mean…". */
+export class LocatorNotFoundError extends Error {
+  constructor(
+    message: string,
+    readonly suggestions: LocatorSuggestion[],
+  ) {
+    super(message);
+    this.name = "LocatorNotFoundError";
+  }
+}
+
+const CANDIDATE_LIMIT = 400;
+
+/**
+ * Runs in the page. Kept as plain JavaScript text: compilers (tsx/esbuild) wrap named inner
+ * functions in a `__name` helper that does not exist inside the browser.
+ */
+const COLLECT_CANDIDATES = String.raw`(limit) => {
+  const out = [];
+  const visible = (el) => {
+    const box = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    if (!box || box.width === 0 || box.height === 0) return false;
+    const style = window.getComputedStyle(el);
+    return style.visibility !== "hidden" && style.display !== "none" && Number(style.opacity) !== 0;
+  };
+  const text = (value) => (value || "").replace(/\s+/g, " ").trim();
+  const kindOf = (el) => {
+    const role = el.getAttribute("role");
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    if (role === "button" || el.tagName === "BUTTON" || (el.tagName === "INPUT" && (type === "submit" || type === "button"))) return "button";
+    if (role === "link" || el.tagName === "A") return "link";
+    if (role === "menuitem") return "menuitem";
+    if (role === "tab") return "tab";
+    if (el.tagName === "SELECT" || role === "combobox" || role === "listbox") return "select";
+    if (type === "checkbox" || type === "radio" || role === "checkbox") return "checkbox";
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || role === "textbox") return "textbox";
+    if (el.tagName === "LABEL") return "label";
+    return "text";
+  };
+  const nameOf = (el) => {
+    const labelled = el.getAttribute("aria-labelledby");
+    const fromIds = labelled
+      ? labelled.split(/\s+/).map((id) => text(document.getElementById(id) && document.getElementById(id).textContent)).join(" ")
+      : "";
+    const labels = el.labels;
+    const fromLabel = labels && labels.length > 0 ? text(labels[0].textContent) : "";
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    return text(
+      el.getAttribute("aria-label") ||
+        fromIds ||
+        fromLabel ||
+        el.getAttribute("placeholder") ||
+        (el.tagName === "INPUT" && (type === "submit" || type === "button") ? el.value : "") ||
+        el.innerText ||
+        el.getAttribute("title") ||
+        el.getAttribute("data-testid"),
+    );
+  };
+  const selector = [
+    "button", "a[href]", "input:not([type=hidden])", "textarea", "select", "label", "summary",
+    "[role=button]", "[role=link]", "[role=menuitem]", "[role=tab]", "[role=checkbox]", "[role=combobox]",
+    "[role=textbox]", "[data-testid]", "h1", "h2", "h3", "h4", "th", "legend",
+  ].join(",");
+  for (const el of Array.from(document.querySelectorAll(selector))) {
+    if (out.length >= limit) break;
+    if (!visible(el)) continue;
+    const name = nameOf(el);
+    if (name) out.push({ name, kind: kindOf(el) });
+  }
+  return out;
+}`;
+
+/** Visible controls and labels on the page with a name a step could use as its target. */
+export async function visibleTargetCandidates(page: Page): Promise<LocatorCandidate[]> {
+  return page
+    .evaluate(`(${COLLECT_CANDIDATES})(${CANDIDATE_LIMIT})`)
+    .then((rows) => rows as LocatorCandidate[])
+    .catch(() => []);
+}
 
 export const DEFAULT_SELECTOR_PREFERENCE = [
   "data-testid",
@@ -54,7 +140,11 @@ export async function resolveLocator(
   try {
     await combined.first().waitFor({ state: "visible", timeout: 8_000 });
   } catch {
-    throw new Error(`Could not find "${label}". Tried ${candidates.join(", ")}`);
+    const suggestions = rankLocatorSuggestions(label, await visibleTargetCandidates(page), {
+      wanted: mode === "fill" || ["textbox", "select"].includes(kind) ? "fill" : mode === "click" ? "click" : "any",
+    });
+    const hint = suggestions.length > 0 ? ` Did you mean ${suggestions.map((item) => `"${item.target}"`).join(", ")}?` : "";
+    throw new LocatorNotFoundError(`Could not find "${label}". Tried ${candidates.join(", ")}.${hint}`, suggestions);
   }
 
   for (const attempt of attempts) {

@@ -92,9 +92,61 @@ export function useRunPolling({
   return { run, setRun, poll };
 }
 
-/** A batch's per-run statuses, kept in step with the viewed run and the explorer's run lists. */
-export function useBatchSync(run: Run | null, cases: ProductCase[]) {
+const BATCH_POLL_MS = 3000;
+
+/**
+ * A batch's per-run statuses, kept in step with the viewed run, the explorer's run lists, and
+ * (for a server-side batch) its progress, polled every few seconds while any run is live.
+ * `onFinished` gets the cases whose runs just finished, to refresh their rows.
+ */
+export function useBatchSync(run: Run | null, cases: ProductCase[], onFinished?: (caseIds: string[]) => void) {
   const [batch, setBatch] = useState<Batch | null>(null);
+  const onFinishedRef = useRef(onFinished);
+  onFinishedRef.current = onFinished;
+  const suiteRunId = batch?.suiteRunId;
+  const live = Boolean(
+    batch && !batch.stopped && batch.items.some((item) => LIVE_RUN_STATUSES.includes(item.status)),
+  );
+
+  useEffect(() => {
+    if (!suiteRunId || !live) {
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void fetch(`/api/suite-runs/${suiteRunId}?view=progress`, { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((progress: { items?: Array<{ runId: string; status: string; caseId: string }> } | null) => {
+          if (cancelled || !progress?.items) {
+            return;
+          }
+          const finished: string[] = [];
+          setBatch((current) => {
+            if (!current || current.suiteRunId !== suiteRunId) {
+              return current;
+            }
+            let next = current;
+            for (const item of progress.items ?? []) {
+              const before = next.items.find((entry) => entry.runId === item.runId);
+              const updated = syncBatchItem(next, item.runId, item.status);
+              if (updated !== next && before && TERMINAL_RUN_STATUSES.includes(item.status)) {
+                finished.push(item.caseId);
+              }
+              next = updated;
+            }
+            return next;
+          });
+          if (finished.length > 0) {
+            onFinishedRef.current?.(finished);
+          }
+        })
+        .catch(() => undefined);
+    }, BATCH_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [suiteRunId, live]);
 
   useEffect(() => {
     if (!run) {

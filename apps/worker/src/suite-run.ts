@@ -1,5 +1,6 @@
 import type { Queue } from "bullmq";
 import { Prisma } from "@prisma/client";
+import { notifySuiteFinished } from "./slack-notify.js";
 import { prisma } from "@witnessai/db";
 import {
   finalAttempts,
@@ -110,4 +111,9 @@ export async function syncSuiteRunStatus(suiteRunId: string | null | undefined) 
       finishedAt: terminal ? new Date() : null,
     },
   });
+  if (status === "passed" || status === "failed") {
+    await notifySuiteFinished(suiteRunId).catch((error: unknown) =>
+      console.error(`Slack alert for suite ${suiteRunId} not sent`, error),
+    );
+  }
 }

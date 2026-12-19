@@ -275,3 +275,31 @@ export function parseUploadedCase(raw: unknown): CasePrompt {
   }
   throw new Error("Upload must be a What/When/Where prompt or a CaseSpec JSON file");
 }
+
+/**
+ * Point one step at a new target: the step a run reported as `stepId` (its compiled id, so
+ * `s3` for the third step without an id) whose target is still `from`. Steps inside branches
+ * count from 1 within their branch, so the old target disambiguates them. Null when no step
+ * matches (the case changed since the run).
+ */
+export function retargetPromptStep(prompt: CasePrompt, stepId: string, from: string, to: string): CasePrompt | null {
+  const wanted = from.trim();
+  let done = false;
+  const visit = (steps: CasePromptStep[]): CasePromptStep[] =>
+    steps.map((step, index) => {
+      if (done) {
+        return step;
+      }
+      if (step.intent === "branch") {
+        return { ...step, then: visit(step.then), else: visit(step.else) };
+      }
+      const id = step.id ?? `s${index + 1}`;
+      if (id === stepId && (step.target ?? "").trim() === wanted) {
+        done = true;
+        return { ...step, target: to };
+      }
+      return step;
+    });
+  const steps = visit(prompt.what.steps);
+  return done ? { ...prompt, what: { ...prompt.what, steps } } : null;
+}

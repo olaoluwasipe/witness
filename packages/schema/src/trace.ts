@@ -1,3 +1,4 @@
+import { locatorSuggestionSchema } from "./locator-suggest";
 import { z } from "zod";
 
 export const traceActionTypeSchema = z.enum([
@@ -33,6 +34,8 @@ export const traceActionSchema = z.object({
   ok: z.boolean(),
   skipped: z.boolean().optional().default(false),
   error: z.string().nullable(),
+  /** Near matches on the page when the target was not found. */
+  suggestions: z.array(locatorSuggestionSchema).optional(),
 });
 
 export const traceConsoleEntrySchema = z.object({

@@ -14,4 +14,4 @@ if (process.env.NODE_ENV !== "production") {
 
 export { PrismaClient } from "@prisma/client";
 export { Prisma } from "@prisma/client";
-export type { ArtifactKind, CaseStatus, Role, RunStatus } from "@prisma/client";
+export type { ArtifactKind, CaseStatus, Role, RunStatus, SuiteRunSource } from "@prisma/client";

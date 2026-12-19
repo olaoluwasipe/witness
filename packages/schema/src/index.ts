@@ -33,6 +33,7 @@ export {
   compilePromptToSpec,
   parseUploadedCase,
   promptToSourceEnglish,
+  retargetPromptStep,
   specToPrompt,
   type CasePrompt,
   type CasePromptActionStep,
@@ -127,3 +128,13 @@ export {
   type SuiteSummaryInput,
   type SuiteSummaryLinks,
 } from "./suite-summary";
+export {
+  locatorSimilarity,
+  locatorSuggestionSchema,
+  normalizeLocatorText,
+  rankLocatorSuggestions,
+  type LocatorCandidate,
+  type LocatorSuggestion,
+  type LocatorSuggestionKind,
+} from "./locator-suggest";
+export { isSlackWebhookUrl, slackEscape, slackSuiteMessage, type SlackSuiteInput } from "./slack";

@@ -1,15 +1,11 @@
-import { createHash, randomBytes } from "crypto";
 import { prisma } from "@witnessai/db";
+import { hashShareToken, mintShareToken, SHARE_TOKEN_PREFIX } from "@witnessai/schema/share-token";
 import { presignGet } from "@/lib/s3";
 
-export const SHARE_TOKEN_PREFIX = "wsh_";
+export { hashShareToken, SHARE_TOKEN_PREFIX };
 export const SHARE_DAYS = [1, 7, 30] as const;
 export type ShareDays = (typeof SHARE_DAYS)[number];
 const FINISHED = new Set(["passed", "failed", "error", "cancelled"]);
-
-export function hashShareToken(raw: string) {
-  return createHash("sha256").update(raw).digest("hex");
-}
 
 export function shareUrl(token: string) {
   const origin = (process.env.WEB_URL ?? "http://localhost:3201").replace(/\/$/, "");
@@ -35,11 +31,11 @@ export async function createRunShare(input: { runId: string; runStatus: string; 
   if (!FINISHED.has(input.runStatus)) {
     throw new ShareError(409, "Share a run once it has finished");
   }
-  const token = `${SHARE_TOKEN_PREFIX}${randomBytes(24).toString("base64url")}`;
+  const { token, tokenHash } = mintShareToken();
   const share = await prisma.runShare.create({
     data: {
       runId: input.runId,
-      tokenHash: hashShareToken(token),
+      tokenHash,
       createdById: input.userId,
       expiresAt: new Date(Date.now() + input.days * 24 * 60 * 60 * 1000),
     },

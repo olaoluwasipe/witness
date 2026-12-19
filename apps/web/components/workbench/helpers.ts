@@ -294,7 +294,8 @@ export function runStatusDotClass(status: string | null): string {
 export function syncBatchItem(batch: Batch, runId: string, status: string): Batch {
   let changed = false;
   const items = batch.items.map((item) => {
-    if (item.runId === runId && item.status !== status) {
+    // A finished run never starts again, so an older "queued"/"running" (a stale row) is ignored.
+    if (item.runId === runId && item.status !== status && !(TERMINAL_RUN_STATUSES.includes(item.status) && LIVE_RUN_STATUSES.includes(status))) {
       changed = true;
       return { ...item, status };
     }
