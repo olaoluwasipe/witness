@@ -35,7 +35,10 @@ export type CaseDetail = {
 /** GET /api/targets/:id/cases?view=facets */
 export type CaseFacets = {
   total: number;
+  /** Latest run didn't pass (or never ran): what "Run untested" runs. */
   untested: number;
+  /** Cases that have run at least once. */
+  ran: number;
   matching: number;
   folders: Array<{ name: string; count: number }>;
   ungrouped: number;

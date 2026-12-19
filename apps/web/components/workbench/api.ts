@@ -20,11 +20,16 @@ export async function postCases(productId: string, body: unknown) {
   return data.id ? [data.id] : [];
 }
 
-export async function patchCase(caseId: string, prompt: CasePrompt, sourceEnglish?: string) {
+export async function patchCase(
+  caseId: string,
+  prompt: CasePrompt,
+  sourceEnglish?: string,
+  options: { englishFromSteps?: boolean } = {},
+) {
   const response = await fetch(`/api/cases/${caseId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt, sourceEnglish }),
+    body: JSON.stringify({ prompt, sourceEnglish, ...(options.englishFromSteps ? { englishFromSteps: true } : {}) }),
   });
   const data = (await response.json()) as { id?: string; error?: string };
   if (!response.ok) {

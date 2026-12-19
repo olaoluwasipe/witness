@@ -315,6 +315,7 @@ export function ErrorDrawer({
   canEdit = false,
   onStepFixed,
   onRunAgain,
+  onRerecord,
 }: {
   open: boolean;
   run: Run | null;
@@ -323,6 +324,8 @@ export function ErrorDrawer({
   canEdit?: boolean;
   onStepFixed?: () => void;
   onRunAgain?: () => void;
+  /** Re-record the case from a step (its case step id), when the viewer can. */
+  onRerecord?: (stepId: string) => void;
 }) {
   useEffect(() => {
     if (!open) {
@@ -410,6 +413,15 @@ export function ErrorDrawer({
                         onRunAgain={onRunAgain}
                       />
                     </div>
+                  ) : null}
+                  {onRerecord && step.intent ? (
+                    <button
+                      type="button"
+                      onClick={() => onRerecord(step.intent as string)}
+                      className="mt-1 text-[11px] text-zinc-400 underline decoration-zinc-700 underline-offset-4 hover:text-zinc-100"
+                    >
+                      Re-record from this step
+                    </button>
                   ) : null}
                   </div>
                 ))}

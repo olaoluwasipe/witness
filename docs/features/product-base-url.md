@@ -2,7 +2,7 @@
 
 ## What it does
 
-Owners and admins can change the product origin from the workbench (**Base URL** next to Login). Cases keep their routes (`/login`, `/crm/…`); the worker opens `baseUrl + route`. The header shows the current URL for everyone. Saved login sessions are not rewritten.
+Owners and admins can change the product origin from the workbench (**Settings → Base URL** in the header). Cases keep their routes (`/login`, `/crm/…`); the worker opens `baseUrl + route`. The header shows the current URL for everyone. Saved login sessions are not rewritten.
 
 ## Who uses it
 

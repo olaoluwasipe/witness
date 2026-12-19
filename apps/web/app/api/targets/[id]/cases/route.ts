@@ -173,7 +173,14 @@ export async function DELETE(
 ) {
   try {
     const { id: targetId } = await context.params;
-    await requireTarget(targetId, "member");
+    const access = await requireTarget(targetId, "member");
+    // One call wipes every case, run, and video: signed-in people only, never a (CI) API token.
+    if (access.apiTokenId) {
+      return NextResponse.json(
+        { error: "API tokens can't delete all cases. Do it from the workbench." },
+        { status: 403 },
+      );
+    }
     const deleted = await deleteProductCaseTree(targetId);
     return NextResponse.json({ deleted: true, ...deleted });
   } catch (error) {

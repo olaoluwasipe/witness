@@ -22,4 +22,6 @@ Admins who need a pipeline or hook to call Witness APIs. Tokens cannot invite, m
 
 ## Known gaps
 
+A token can't delete a product, delete all of a product's cases, rename or change product settings, set Slack, manage schedules, or create tokens; those need a signed-in member, admin, or owner.
+
 Tokens have no expiry or scoped permissions beyond member. Last-used is stored; there is no audit log of which routes a token called.

@@ -17,6 +17,12 @@ Steps are named the way a person would (label, accessible name, text, placeholde
 
 Recording can start signed in with a saved login (same rules as a run of the case). The browser closes when you save or close the dialog, after 10 minutes without an action, or after 30 minutes.
 
+### Re-record from a step
+
+When a case breaks because the page changed, record it again from where it broke instead of starting over. **Re-record from this step** under a failing step in **Errors** (or **Re-record** in the header, then pick the step under **Record from**) opens the recorder on that case. Witness replays the steps before it, greyed out as **kept**, then hands you the browser; record the rest and **Save changes**. The chosen step and everything after it are replaced, the title, persona, and folder are kept, and the English is rewritten from the new steps. **After the last step** keeps every step and adds to the end.
+
+If a kept step fails on replay (the page changed earlier than the error showed), recording starts from that step instead, with a note saying so. Steps inside a Yes/No branch can't be a starting point, so a case with a branch can be re-recorded from the branch or before it.
+
 ## Who uses it
 
 Anyone writing a first case, or a case for a flow that's quicker to show than to describe.
@@ -27,14 +33,17 @@ Anyone writing a first case, or a case for a flow that's quicker to show than to
 2. Pick the start page and who to sign in as, then **Start recording**.
 3. Click into a field and type, pick from a dropdown, click a button. Use **Check text** for what should be shown after.
 4. Title it and **Save case**, then **Run case**.
+5. Rename a button in the app so the case fails. Open the run's **Errors**, click **Re-record from this step**, **Start recording**, click the renamed button, and **Save changes**. Run it again.
 
-API (members; a recording belongs to whoever started it): `POST /api/targets/:id/recordings` with `{ route, persona? }` returns `{ id }`; `POST /api/recordings/:id` sends `{ type: "click" | "check", x, y }` (fractions of the page), `{ type: "type", text }`, `{ type: "press", key }`, `{ type: "choose", value }`, `{ type: "goto", route }`, or `{ type: "scroll", dy }`; `GET /api/recordings/:id?after=n` returns new events; `GET /api/recordings/:id/frames` streams the page; `DELETE /api/recordings/:id` closes it.
+API (members; a recording belongs to whoever started it): `POST /api/targets/:id/recordings` with `{ route, persona? }` (or `{ caseId, fromStepId }` to replay a saved case up to that step; `fromStepId: null` replays all of it) returns `{ id }`; `POST /api/recordings/:id` sends `{ type: "click" | "check", x, y }` (fractions of the page), `{ type: "type", text }`, `{ type: "press", key }`, `{ type: "choose", value }`, `{ type: "goto", route }`, or `{ type: "scroll", dy }`; `GET /api/recordings/:id?after=n` returns new events; `GET /api/recordings/:id/frames` streams the page; `DELETE /api/recordings/:id` closes it.
 
 Recordings use their own worker queue (`WITNESS_RECORD_CONCURRENCY`, default 2), so they never wait behind runs or hold up a suite.
 
 ## Checks
 
 `pnpm test` covers the step mapping (kinds, which clicks record, secret passwords, merged typing, command validation). Checked against a local form: two fields, a password, a dropdown, a checkbox, two text checks, and a submit button that shares its name with a nav link recorded as nine clean steps; the saved case ran and passed, and the password was not stored in plain text.
+
+Re-record: a five-step form case whose button was renamed failed at step 4; **Re-record from this step** replayed steps 1–3 (shown as kept), the new button click and text check were recorded, **Save changes** rewrote the case and its English, and the case passed. A replay that broke on a kept step handed over at that step with the reason; a `caseId` from another product is refused (404).
 
 ## Known gaps
 

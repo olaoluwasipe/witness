@@ -57,6 +57,7 @@ export function CaseExplorerActions({
   onSample,
   onDeleteAll,
   onDeleteProduct,
+  exportHref,
 }: {
   canDeleteAll: boolean;
   deleteDisabled: boolean;
@@ -69,6 +70,8 @@ export function CaseExplorerActions({
   onDeleteAll: () => void;
   /** Admins only; omitted for everyone else. */
   onDeleteProduct?: () => void;
+  /** Download every case as a Playwright test file; omitted when there are none. */
+  exportHref?: string;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -138,6 +141,18 @@ export function CaseExplorerActions({
           >
             Sample
           </button>
+          {exportHref ? (
+            <a
+              role="menuitem"
+              href={exportHref}
+              download
+              title="Every case as one Playwright test file you can run with npx playwright test"
+              className={`${explorerActionClass} block`}
+              onClick={() => setOpen(false)}
+            >
+              Export to Playwright
+            </a>
+          ) : null}
           {canDeleteAll ? (
             <button
               type="button"

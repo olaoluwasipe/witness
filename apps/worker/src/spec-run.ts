@@ -71,7 +71,7 @@ const HELLO_SPEC: CaseSpec = caseSpecSchema.parse({
   ],
 });
 
-type TargetConfig = {
+export type TargetConfig = {
   id?: string;
   baseUrl: string;
   viewportCatalog: unknown;
@@ -696,7 +696,7 @@ function locateKind(step: CaseSpecActionStep): TargetKind {
   return "any";
 }
 
-async function executeStep(
+export async function executeStep(
   page: Page,
   step: CaseSpecActionStep,
   target: TargetConfig,
@@ -1319,6 +1319,30 @@ export function playwrightContextFromItem(item: ViewportItem): BrowserContextOpt
     ...(item.hasTouch !== undefined ? { hasTouch: item.hasTouch } : {}),
     ...(item.deviceScaleFactor !== undefined ? { deviceScaleFactor: item.deviceScaleFactor } : {}),
     ...(item.userAgent ? { userAgent: item.userAgent } : {}),
+  };
+}
+
+/** The run settings for a product outside a run (recording replays): real pace, no cursor. */
+export function targetConfigFor(row: {
+  id: string;
+  baseUrl: string;
+  viewport: unknown;
+  timezone: string;
+  selectorPreference: unknown;
+  waitStrategy: string;
+  loginRecipe: unknown;
+}): TargetConfig {
+  return {
+    id: row.id,
+    baseUrl: row.baseUrl,
+    viewportCatalog: row.viewport,
+    viewport: cssViewport(resolveRunViewport(row.viewport, null)),
+    timezone: row.timezone,
+    selectorPreference: readStringArray(row.selectorPreference, DEFAULT_SELECTOR_PREFERENCE),
+    waitStrategy: row.waitStrategy,
+    loginRecipe: row.loginRecipe,
+    showCursor: false,
+    pace: runPace({ suiteRunId: null, showCursor: false }),
   };
 }
 

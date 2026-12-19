@@ -15,7 +15,7 @@ Teams running Witness in CI who want failures in the channel where they already 
 ## How to try it
 
 1. In Slack, create an incoming webhook for a channel (Slack app → Incoming Webhooks).
-2. Open a product as an admin, click **Slack**, paste the URL, pick what to send, and **Save**. **Send test** posts a sample message.
+2. Open a product as an admin, open **Settings → Slack**, paste the URL, pick what to send, and **Save**. **Send test** posts a sample message.
 3. Run a suite with a failing case (`scripts/witness-suite.sh cases.csv`). The channel gets the failure with a watch link.
 4. Fix it and run again: the channel gets "all cases pass again". The next pass posts nothing (unless **Every result**).
 

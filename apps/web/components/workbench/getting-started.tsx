@@ -8,8 +8,8 @@ function dismissedKey(productId: string) {
 }
 
 /** Setup shows (instead of opening the first case) until a case has run, unless hidden. */
-export function setupPending(productId: string, facets: { total: number; untested: number }, canEdit: boolean) {
-  if (!canEdit || facets.untested < facets.total) {
+export function setupPending(productId: string, facets: { ran: number }, canEdit: boolean) {
+  if (!canEdit || facets.ran > 0) {
     return false;
   }
   return typeof window === "undefined" || window.localStorage.getItem(dismissedKey(productId)) !== "1";

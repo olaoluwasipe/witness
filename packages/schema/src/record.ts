@@ -66,7 +66,12 @@ export type RecordEvent =
   | { kind: "replace"; step: CasePromptActionStep }
   | { kind: "options"; target: string; options: string[] }
   | { kind: "error"; message: string }
-  | { kind: "status"; status: "starting" | "ready" | "ended"; url?: string; message?: string };
+  | { kind: "status"; status: "starting" | "replaying" | "ready" | "ended"; url?: string; message?: string }
+  /**
+   * Re-recording: the saved steps before `untilStepId` were replayed (null: all of them). When a
+   * kept step fails on replay, `untilStepId` is that step, so recording carries on from there.
+   */
+  | { kind: "replayed"; untilStepId: string | null; count: number; message?: string };
 
 const FIELD_TYPES = new Set(["text", "email", "password", "search", "tel", "url", "number", "date", "time", "datetime-local", "month", "week", ""]);
 

@@ -104,3 +104,10 @@ export function safeFileName(name: string) {
 export function productFilePrefix(targetId: string) {
   return `targets/${targetId}/files/`;
 }
+
+/** Read an object's bytes on the server (for exports that embed images). */
+export async function getObjectBytes(key: string) {
+  const result = await createS3().send(new GetObjectCommand({ Bucket: s3Bucket(), Key: key }));
+  const bytes = await result.Body?.transformToByteArray();
+  return { bytes: Buffer.from(bytes ?? []), contentType: result.ContentType ?? "image/png" };
+}

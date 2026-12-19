@@ -6,13 +6,46 @@ import {
   shouldReplaceLast,
   type CasePrompt,
   type CasePromptActionStep,
+  type CasePromptStep,
   type RecordCommand,
   type RecordEvent,
 } from "@witnessai/schema";
 import { ensureStepIds } from "@/components/case-form";
 import type { Product } from "./types";
 
-type Item = { step: CasePromptActionStep; note?: string };
+type Item = { step: CasePromptActionStep; note?: string; kept?: boolean };
+
+/** Re-recording a saved case: keep its steps before `fromStepId` (null: all) and record the rest. */
+export type RecordBase = { caseId: string; prompt: CasePrompt; fromStepId: string | null };
+
+function isActionStep(step: CasePromptStep): step is CasePromptActionStep {
+  return step.intent !== "branch";
+}
+
+/** The saved steps kept when recording from `fromStepId` (none past an If/else block). */
+function keptSteps(prompt: CasePrompt, fromStepId: string | null) {
+  const steps = prompt.what.steps;
+  const until = fromStepId ? steps.findIndex((step) => step.id === fromStepId) : steps.length;
+  return steps.slice(0, until < 0 ? steps.length : until).filter(isActionStep);
+}
+
+/** Steps you can re-record from: each saved step up to (and including) the first If/else block. */
+function restartPoints(prompt: CasePrompt) {
+  const points: Array<{ id: string; label: string }> = [];
+  for (const [index, step] of prompt.what.steps.entries()) {
+    if (!step.id) {
+      break;
+    }
+    points.push({
+      id: step.id,
+      label: `${index + 1}. ${isActionStep(step) ? recordedStepLabel(step) : "If/else block"}`,
+    });
+    if (!isActionStep(step)) {
+      break;
+    }
+  }
+  return points;
+}
 type Phase = "setup" | "starting" | "live" | "ended";
 
 const SPECIAL_KEYS = new Set(["Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp"]);
@@ -42,17 +75,28 @@ function applyEvents(items: Item[], events: RecordEvent[]) {
 export function Recorder({
   product,
   folders,
+  base,
   onClose,
   onSave,
 }: {
   product: Product;
   folders: string[];
+  base?: RecordBase;
   onClose: () => void;
-  onSave: (prompt: CasePrompt) => Promise<void>;
+  /** `caseId` when re-recording: update that case instead of adding one. */
+  onSave: (prompt: CasePrompt, caseId?: string) => Promise<void>;
 }) {
   const [phase, setPhase] = useState<Phase>("setup");
-  const [route, setRoute] = useState("/");
-  const [persona, setPersona] = useState("");
+  const [route, setRoute] = useState(base?.prompt.where.route ?? "/");
+  const [persona, setPersona] = useState(base?.prompt.when.persona ?? "");
+  // A failing step inside an If/else block re-records from that block.
+  const [fromStepId, setFromStepId] = useState<string>(() => {
+    if (!base?.fromStepId) return "";
+    const points = restartPoints(base.prompt);
+    if (points.some((point) => point.id === base.fromStepId)) return base.fromStepId;
+    return points[points.length - 1]?.id ?? "";
+  });
+  const [replaying, setReplaying] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [frame, setFrame] = useState<string | null>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -60,8 +104,8 @@ export function Recorder({
   const [mode, setMode] = useState<"click" | "check">("click");
   const [options, setOptions] = useState<{ target: string; options: string[] } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [title, setTitle] = useState("");
-  const [folder, setFolder] = useState("");
+  const [title, setTitle] = useState(base?.prompt.what.title ?? "");
+  const [folder, setFolder] = useState(base?.prompt.when.folder ?? "");
   const [saving, setSaving] = useState(false);
   const [gotoRoute, setGotoRoute] = useState("");
 
@@ -109,14 +153,18 @@ export function Recorder({
       const response = await fetch(`/api/targets/${product.id}/recordings`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ route: route.trim() || "/", persona: persona || undefined }),
+        body: JSON.stringify({
+          route: route.trim() || "/",
+          persona: persona || undefined,
+          ...(base ? { caseId: base.caseId, fromStepId: fromStepId || null } : {}),
+        }),
       });
       const data = (await response.json()) as { id?: string; error?: string };
       if (!response.ok || !data.id) {
         throw new Error(data.error ?? "Could not start recording");
       }
       nextEvent.current = 0;
-      setItems([]);
+      setItems(base ? keptSteps(base.prompt, fromStepId || null).map((step) => ({ step, kept: true })) : []);
       setSessionId(data.id);
     } catch (err: unknown) {
       setMessage(err instanceof Error ? err.message : "Could not start recording");
@@ -157,12 +205,24 @@ export function Recorder({
         setItems((current) => applyEvents(current, data.events));
       }
       for (const event of data.events) {
-        if (event.kind === "options") {
+        if (event.kind === "replayed") {
+          setReplaying(false);
+          if (base) {
+            // A kept step that failed on replay is recorded again: keep only the steps before it.
+            const kept = keptSteps(base.prompt, event.untilStepId);
+            setItems((current) => [
+              ...kept.map((step) => ({ step, kept: true })),
+              ...current.filter((item) => !item.kept),
+            ]);
+          }
+          if (event.message) setMessage(event.message);
+        } else if (event.kind === "options") {
           setOptions({ target: event.target, options: event.options });
         } else if (event.kind === "error") {
           setMessage(event.message);
         } else if (event.kind === "status") {
           if (event.url) setUrl(event.url);
+          if (event.status === "replaying") setReplaying(true);
           if (event.status === "ready") setPhase("live");
           if (event.status === "ended") {
             setPhase("ended");
@@ -250,6 +310,17 @@ export function Recorder({
     setMessage(null);
     try {
       const steps = items.map((item) => item.step);
+      if (base) {
+        const when = { ...base.prompt.when };
+        delete when.folder;
+        const prompt = ensureStepIds({
+          ...base.prompt,
+          when: { ...when, persona, ...(folder.trim() ? { folder: folder.trim() } : {}) },
+          what: { ...base.prompt.what, title: title.trim(), steps },
+        });
+        await onSave(prompt, base.caseId);
+        return;
+      }
       const firstRoute = steps.find((step) => step.intent === "navigate")?.route ?? (route.trim() || "/");
       const prompt = ensureStepIds({
         version: "1",
@@ -264,16 +335,26 @@ export function Recorder({
     }
   }
 
-  const canSave = title.trim().length > 0 && items.some((item) => item.step.intent !== "navigate") && !saving;
+  const canSave =
+    title.trim().length > 0 &&
+    !saving &&
+    (base ? items.some((item) => !item.kept) : items.some((item) => item.step.intent !== "navigate"));
+  const points = base ? restartPoints(base.prompt) : [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-label="Record a case">
       <div className="flex h-full max-h-[56rem] w-full max-w-[90rem] flex-col overflow-hidden rounded-lg border border-zinc-800 bg-zinc-950">
         <div className="flex items-center gap-3 border-b border-zinc-800 px-4 py-2">
-          <span className="text-sm font-medium text-zinc-100">Record a case</span>
+          <span className="text-sm font-medium text-zinc-100">{base ? `Re-record “${base.prompt.what.title}”` : "Record a case"}</span>
           {live || phase === "ended" ? (
             <span className={`text-[11px] ${phase === "live" ? "text-red-300" : "text-zinc-500"}`}>
-              {phase === "live" ? "● Recording" : phase === "starting" ? "Opening browser…" : "Browser closed"}
+              {phase === "live"
+                ? "● Recording"
+                : phase === "starting"
+                  ? replaying
+                    ? "Replaying saved steps…"
+                    : "Opening browser…"
+                  : "Browser closed"}
             </span>
           ) : null}
           {url ? <span className="truncate font-mono text-[11px] text-zinc-500">{url}</span> : null}
@@ -294,14 +375,36 @@ export function Recorder({
               Witness opens {product.name} in a browser. Click and type in the page as you would; each action becomes a
               step. Use <span className="text-zinc-200">Check text</span> to add what should be shown.
             </p>
-            <label className="flex flex-col gap-1 text-[11px] text-zinc-500">
-              Start page
-              <input
-                value={route}
-                onChange={(event) => setRoute(event.target.value)}
-                className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-500"
-              />
-            </label>
+            {base ? (
+              <label className="flex flex-col gap-1 text-[11px] text-zinc-500">
+                Record from
+                <select
+                  value={fromStepId}
+                  onChange={(event) => setFromStepId(event.target.value)}
+                  className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100"
+                >
+                  {points.map((point) => (
+                    <option key={point.id} value={point.id}>
+                      {point.label}
+                    </option>
+                  ))}
+                  {points.length === base.prompt.what.steps.length ? <option value="">After the last step (add steps)</option> : null}
+                </select>
+                <span className="text-zinc-600">
+                  Witness replays the steps before it, then hands you the browser. Saving replaces that step and
+                  everything after it.
+                </span>
+              </label>
+            ) : (
+              <label className="flex flex-col gap-1 text-[11px] text-zinc-500">
+                Start page
+                <input
+                  value={route}
+                  onChange={(event) => setRoute(event.target.value)}
+                  className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 font-mono text-xs text-zinc-100 outline-none focus:border-zinc-500"
+                />
+              </label>
+            )}
             <label className="flex flex-col gap-1 text-[11px] text-zinc-500">
               Signed in as
               <select
@@ -444,11 +547,15 @@ export function Recorder({
                   <li key={index} className="group flex items-start gap-2 py-1 text-xs">
                     <span className="w-5 shrink-0 text-right text-zinc-600">{index + 1}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="break-words text-zinc-200">{recordedStepLabel(item.step)}</span>
+                      <span className={`break-words ${item.kept ? "text-zinc-500" : "text-zinc-200"}`}>
+                        {recordedStepLabel(item.step)}
+                      </span>
+                      {item.kept ? <span className="ml-1.5 text-[10px] text-zinc-600">kept</span> : null}
                       {item.note ? <span className="block text-[11px] text-amber-300">{item.note}</span> : null}
                     </span>
                     <button
                       type="button"
+                      hidden={item.kept}
                       aria-label={`Remove step ${index + 1}`}
                       onClick={() => setItems((current) => current.filter((_, at) => at !== index))}
                       className="text-zinc-600 opacity-0 hover:text-red-300 group-hover:opacity-100"
@@ -467,7 +574,7 @@ export function Recorder({
                   onClick={() => void save()}
                   className="w-full rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-950 disabled:opacity-40"
                 >
-                  {saving ? "Saving…" : "Save case"}
+                  {saving ? "Saving…" : base ? "Save changes" : "Save case"}
                 </button>
               </div>
             </aside>

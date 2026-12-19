@@ -88,6 +88,8 @@ Failed cases retry once by default, and the result lists flaky cases. For a pull
 
 A product (`Target` in the schema) is any web app: a base URL plus optional named logins, which the worker signs in with once and reuses as Playwright `storageState`. Add one from the products home; a [setup guide](docs/features/first-run-setup.md) walks you to a first run. Add cases by [recording them by clicking](docs/features/record-a-case.md), pasting English, uploading CSV, or filling the form.
 
+When the app changes, [re-record a case from the step that broke](docs/features/record-a-case.md#re-record-from-a-step). A passing run doubles as a [how-to guide](docs/features/case-guides.md) with screenshots, and any case can be [exported as a Playwright test](docs/features/playwright-export.md).
+
 The web app and worker run on the host; Compose only runs Postgres, Redis, and MinIO. If you run the worker in Docker, point products at the host app with `http://host.docker.internal:<port>`.
 
 ## Layout

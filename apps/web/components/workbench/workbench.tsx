@@ -17,9 +17,9 @@ import { CasePane, EditorTabButton } from "./case-pane";
 import { BrowserPane, VideoPane, ErrorDrawer } from "./run-view";
 import { ShareMenu } from "./share-menu";
 import { SchedulesPanel } from "./schedules-panel";
-import { Recorder } from "./recorder";
+import { Recorder, type RecordBase } from "./recorder";
 import { GettingStarted, setupPending } from "./getting-started";
-import { CursorToggle, ViewportPanel, BaseUrlPanel, LoginPanel, SlackPanel } from "./product-settings";
+import { CursorToggle, ViewportPanel, BaseUrlPanel, LoginPanel, SlackPanel, SettingsMenu } from "./product-settings";
 import { statusTone, severityTone, LIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, screenshotFor, isCsvFile, runErrorCounts, caseFolderName, CASE_MIME, FOLDER_MIME, moveFolderName, batchTally, copyPrompt, nextCopyTitle, duplicatePrompt } from "./helpers";
 
 export function Workbench({ productId, clerk }: { productId: string; clerk: boolean }) {
@@ -241,7 +241,8 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   const batchLive = Boolean(batch && batch.items.some((item) => LIVE_RUN_STATUSES.includes(item.status)));
   const tally = batch ? batchTally(batch) : null;
   const canEdit = product?.canEdit !== false;
-  const [recording, setRecording] = useState(false);
+  /** Open recorder; `base` when re-recording a saved case. */
+  const [recording, setRecording] = useState<{ base?: RecordBase } | null>(null);
   const canRun = product?.canRun !== false;
   const canManage = Boolean(product?.canManage);
   const errorCounts = runErrorCounts(run);
@@ -348,10 +349,33 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     }
   }
 
-  async function saveRecordedCase(prompt: CasePrompt) {
+  /** Re-record a saved case from one of its steps (null: choose in the recorder). */
+  async function rerecordCase(caseId: string, fromStepId: string | null) {
+    try {
+      const detail = await fetchCaseDetail(caseId);
+      setErrorsOpen(false);
+      setRecording({ base: { caseId, prompt: copyPrompt(detail.prompt), fromStepId } });
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not open the case");
+    }
+  }
+
+  async function saveRecordedCase(prompt: CasePrompt, caseId?: string) {
+    if (caseId) {
+      await patchCase(caseId, prompt, undefined, { englishFromSteps: true });
+      setRecording(null);
+      const detail = await fetchCaseDetail(caseId);
+      await refreshCaseRuns([caseId]);
+      setSelection({ kind: "case", caseId });
+      setSelectedCase(detail);
+      setDraft(copyPrompt(detail.prompt));
+      setSourceEnglish(detail.sourceEnglish);
+      setTab("case");
+      return;
+    }
     const created = await postCases(productId, { prompt });
     await reloadCases();
-    setRecording(false);
+    setRecording(null);
     if (created[0]) {
       setDraft(copyPrompt(prompt));
       setSourceEnglish("");
@@ -765,7 +789,8 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
         <Recorder
           product={product}
           folders={facets?.folders.map((folder) => folder.name) ?? []}
-          onClose={() => setRecording(false)}
+          base={recording.base}
+          onClose={() => setRecording(null)}
           onSave={saveRecordedCase}
         />
       ) : null}
@@ -777,7 +802,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
           <span className="text-zinc-600">/</span>
           <span className="truncate text-zinc-100">{product?.name ?? "…"}</span>
           {product?.baseUrl ? (
-            <span className="hidden max-w-[14rem] truncate font-mono text-[11px] text-zinc-500 2xl:inline" title={product.baseUrl}>
+            <span className="hidden max-w-[14rem] truncate font-mono text-[11px] text-zinc-500 xl:inline" title={product.baseUrl}>
               {product.baseUrl}
             </span>
           ) : null}
@@ -799,8 +824,8 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
             </span>
           ) : null}
         </div>
-        {/* Settings never wrap or shrink; below xl their status words hide so the title keeps room. */}
-        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap max-xl:[&_.setting-value]:hidden">
+        {/* Settings never wrap or shrink; the product and case names truncate instead. */}
+        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
           {product && canEdit ? (
             <>
               <LoginPanel
@@ -809,43 +834,55 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                 onSaved={(next) => setProduct(next)}
                 onError={setError}
               />
-              {canManage ? (
-                <BaseUrlPanel
-                  product={product}
-                  busy={busy}
-                  onSaved={(next) => setProduct(next)}
-                  onError={setError}
-                />
-              ) : null}
               <SchedulesPanel
                 product={product}
                 folders={facets?.folders.map((folder) => folder.name) ?? []}
                 canManage={canManage}
                 onError={setError}
               />
-              {canManage ? (
-                <SlackPanel product={product} busy={busy} onSaved={(next) => setProduct(next)} onError={setError} />
-              ) : null}
-              <FilesPanel
-                productId={product.id}
-                files={testFiles}
-                busy={busy}
-                onChange={setTestFiles}
-                onError={setError}
-              />
-              <CursorToggle
-                product={product}
-                busy={busy}
-                onSaved={(next) => setProduct(next)}
-                onError={setError}
-              />
-              <ViewportPanel
-                product={product}
-                busy={busy}
-                onSaved={(next) => setProduct(next)}
-                onError={setError}
-              />
+              <SettingsMenu>
+                {canManage ? (
+                  <BaseUrlPanel
+                    product={product}
+                    busy={busy}
+                    onSaved={(next) => setProduct(next)}
+                    onError={setError}
+                  />
+                ) : null}
+                {canManage ? (
+                  <SlackPanel product={product} busy={busy} onSaved={(next) => setProduct(next)} onError={setError} />
+                ) : null}
+                <FilesPanel
+                  productId={product.id}
+                  files={testFiles}
+                  busy={busy}
+                  onChange={setTestFiles}
+                  onError={setError}
+                />
+                <CursorToggle
+                  product={product}
+                  busy={busy}
+                  onSaved={(next) => setProduct(next)}
+                  onError={setError}
+                />
+                <ViewportPanel
+                  product={product}
+                  busy={busy}
+                  onSaved={(next) => setProduct(next)}
+                  onError={setError}
+                />
+              </SettingsMenu>
             </>
+          ) : null}
+          {selectedCase ? (
+            <a
+              href={`/api/cases/${selectedCase.id}/playwright`}
+              download
+              title="Download this case as a Playwright test (.spec.ts)"
+              className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100"
+            >
+              Export
+            </a>
           ) : null}
           {selectedCase && canEdit ? (
             <button
@@ -866,6 +903,18 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
               Stop
             </button>
           ) : selectedCase && canRun ? (
+            <>
+            {canEdit ? (
+              <button
+                type="button"
+                disabled={busy}
+                title="Replay this case up to a step, then record the rest by clicking"
+                onClick={() => void rerecordCase(selectedCase.id, null)}
+                className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+              >
+                Re-record
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={busy}
@@ -874,6 +923,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
             >
               {busy ? "Starting…" : "Run case"}
             </button>
+            </>
           ) : null}
           <UserMenu clerk={clerk} />
         </div>
@@ -903,11 +953,12 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                   setTab("case");
                   setRun(null);
                 }}
-                onRecord={canRunProduct ? () => setRecording(true) : undefined}
+                onRecord={canRunProduct ? () => setRecording({}) : undefined}
                 onUpload={() => fileRef.current?.click()}
                 onSample={() => void importSampleCsv()}
                 onDeleteAll={() => void deleteAllCases()}
                 onDeleteProduct={canManage ? () => void deleteProduct() : undefined}
+                exportHref={facets && facets.total > 0 ? `/api/targets/${productId}/playwright` : undefined}
               />
             ) : null}
           </div>
@@ -1117,7 +1168,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
           </div>
         </aside>
 
-        <section className="relative flex min-w-0 flex-1 flex-col bg-zinc-950">
+        <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-950">
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-900">
             <div className="flex min-w-0 items-center">
             <EditorTabButton
@@ -1138,6 +1189,17 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
             />
             </div>
             <div className="flex items-center">
+            {run && runStatus === "passed" ? (
+              <a
+                href={`/runs/${run.id}/guide`}
+                target="_blank"
+                rel="noreferrer"
+                title="This run as a step-by-step guide with screenshots"
+                className="mr-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200"
+              >
+                Guide
+              </a>
+            ) : null}
             {run && canRun && runStatus && TERMINAL_RUN_STATUSES.includes(runStatus) ? <ShareMenu runId={run.id} /> : null}
             {run ? (
               <button
@@ -1176,12 +1238,12 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                         <GettingStarted
                           product={product}
                           caseCount={facets.total}
-                          ranCount={facets.total - facets.untested}
+                          ranCount={facets.ran}
                           canEdit={canEdit}
                           canRun={canRunProduct}
                           canManage={canManage}
                           busy={busy || running || batchLive}
-                          onRecord={() => setRecording(true)}
+                          onRecord={() => setRecording({})}
                           onWrite={() => {
                             setDraft(emptyPrompt("/"));
                             setSourceEnglish("");
@@ -1231,6 +1293,11 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                     setErrorsOpen(false);
                     void runCase({ id: run.caseId as string });
                   }
+                : undefined
+            }
+            onRerecord={
+              canEdit && canRunProduct && run?.caseId
+                ? (stepId) => void rerecordCase(run.caseId as string, stepId)
                 : undefined
             }
             onClose={() => setErrorsOpen(false)}

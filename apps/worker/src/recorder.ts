@@ -7,6 +7,8 @@ import {
   cssViewport,
   isAnonymousPersona,
   isTextField,
+  caseSpecSchema,
+  isBranchStep,
   RECORD_IDLE_MS,
   RECORD_MAX_MS,
   RECORD_QUEUE,
@@ -20,6 +22,7 @@ import {
   resolveRunViewport,
   setStep,
   shouldUseSavedLogin,
+  slackReason,
   shouldReplaceLast,
   type CasePromptActionStep,
   type RecordCommand,
@@ -28,13 +31,16 @@ import {
   type RecordJobData,
   type TargetKind,
 } from "@witnessai/schema";
-import { openLoginCatalog } from "@witnessai/schema/at-rest";
+import { openLoginCatalog, openSpecSecrets } from "@witnessai/schema/at-rest";
 import { applyLoginRecipe, loadStorageState } from "./auth/recipes.js";
 import { leaseBrowser, type BrowserLease } from "./browser-pool.js";
 import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
 import { tryAcquirePersonaLock, type PersonaLock } from "./persona-lock.js";
 import { startScreencast } from "./screencast.js";
-import { playwrightContextFromItem } from "./spec-run.js";
+import { executeStep, playwrightContextFromItem, targetConfigFor } from "./spec-run.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { resolveTargetUrl } from "./urls.js";
 
 const EVENTS_TTL_S = 60 * 60;
@@ -107,7 +113,16 @@ const sameAsPick = new Function(
   return el.contains(pick) && el.querySelectorAll("a,button,input,select,textarea").length <= 1;`,
 ) as (element: Element) => boolean;
 
-type Session = { targetId: string; route: string; persona: string; viewport: string; userId: string };
+type Session = {
+  targetId: string;
+  route: string;
+  persona: string;
+  viewport: string;
+  userId: string;
+  /** Re-recording a saved case: replay its steps before `fromStepId` ("" = all), then record. */
+  caseId: string;
+  fromStepId: string;
+};
 
 class Recording {
   private lastStep: CasePromptActionStep | undefined;
@@ -174,6 +189,12 @@ class Recording {
       this.lastUrl = url;
       await this.emit({ kind: "status", status: "ready", url });
     }
+  }
+
+  /** After replaying saved steps, the page is wherever they left it. */
+  noteReplayed() {
+    this.focused = null;
+    this.lastStep = undefined;
   }
 
   async open(route: string) {
@@ -285,6 +306,57 @@ class Recording {
   }
 }
 
+/**
+ * Run a saved case's steps before `fromStepId` with the run engine, so recording starts where the
+ * case had got to. A step that fails ends the replay there: recording picks up from that step.
+ */
+async function replaySavedSteps(
+  page: Page,
+  target: Parameters<typeof targetConfigFor>[0],
+  caseId: string,
+  fromStepId: string | null,
+  emit: (event: RecordEvent) => Promise<void>,
+) {
+  const saved = await prisma.case.findFirst({ where: { id: caseId, targetId: target.id }, select: { spec: true } });
+  if (!saved?.spec) {
+    throw new Error("That case is no longer on this product");
+  }
+  const steps = openSpecSecrets(caseSpecSchema.parse(saved.spec)).steps;
+  const until = fromStepId ? steps.findIndex((step) => step.id === fromStepId) : steps.length;
+  if (until < 0) {
+    throw new Error("That step is no longer in the case; reopen it and try again");
+  }
+  const kept = steps.slice(0, until);
+  if (kept.some((step) => isBranchStep(step))) {
+    throw new Error("Re-recording after an If/else block isn't supported yet; pick an earlier step");
+  }
+  await emit({ kind: "status", status: "replaying" });
+  const config = targetConfigFor(target);
+  const workDir = await mkdtemp(join(tmpdir(), "witness-rerecord-"));
+  try {
+    for (const [index, step] of kept.entries()) {
+      if (isBranchStep(step)) {
+        continue;
+      }
+      try {
+        await executeStep(page, step, config, workDir);
+      } catch (error) {
+        const reason = error instanceof Error ? slackReason(error.message.split("\n")[0] ?? "").replace(/\.$/, "") : "it failed";
+        await emit({
+          kind: "replayed",
+          untilStepId: step.id,
+          count: index,
+          message: `Step ${index + 1} failed on replay (${reason}). Record it again from here.`,
+        });
+        return;
+      }
+    }
+    await emit({ kind: "replayed", untilStepId: fromStepId, count: kept.length });
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 async function runRecording(sessionId: string) {
   const redis = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379", { maxRetriesPerRequest: null });
   const eventsKey = recordEventsKey(sessionId);
@@ -348,7 +420,12 @@ async function runRecording(sessionId: string) {
     }
 
     const recording = new Recording(page, target.baseUrl, preference, emit);
-    await recording.open(session.route || "/");
+    if (session.caseId) {
+      await replaySavedSteps(page, target, session.caseId, session.fromStepId || null, emit);
+      recording.noteReplayed();
+    } else {
+      await recording.open(session.route || "/");
+    }
     await recording.reportUrl();
 
     const started = Date.now();

@@ -12,7 +12,7 @@ Anyone whose flow includes attaching a document.
 
 ## How to try it
 
-1. Open a product. **Files** → **Upload**. Pick `invoice.pdf` (or any small file).
+1. Open a product. **Settings → Files** → **Upload**. Pick `invoice.pdf` (or any small file).
 2. On a case, add a step: intent **set**, kind **file**, target the file input label, value the file name (combobox). Nested **Yes** / **No** steps use the same combobox.
 3. Save and run. The worker downloads the file from the product library and uses Playwright `setInputFiles`.
 4. Delete the file in **Files** and run again. The run fails with a missing-file error.

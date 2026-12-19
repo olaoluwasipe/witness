@@ -6,6 +6,9 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Re-record from a step** — when a case breaks because the page changed, **Re-record from this step** under the failing step in **Errors** (or **Re-record** in the header) replays the steps before it in the recorder, then hands you the browser to record the rest. **Save changes** replaces that step and those after it and rewrites the English; **After the last step** adds to the end. A kept step that fails on replay hands over at that step with the reason.
+- **Case guides** — **Guide** on a passed run opens it as a how-to: one plain sentence and the step's screenshot per step, secrets never shown. Print or save as PDF, download one self-contained HTML file, or copy as Markdown (`GET /api/runs/:id/guide?format=md|html`).
+- **Playwright export** — **Export** downloads the open case as a `.spec.ts`; **Actions → Export to Playwright** downloads every case in the product as one file. Locators fall back the way Witness's do, branches and guards become `if` blocks, expects become `expect` calls, and secrets are read from `WITNESS_*` environment variables instead of being written into the file (`GET /api/cases/:id/playwright`, `GET /api/targets/:id/playwright`).
 - **Record a case by clicking** — **Actions → Record by clicking** streams a worker browser into the workbench; clicks, typing, dropdowns, Enter, and **Check text** become steps named the way a person would (checked against the page), and **Save case** saves them as a normal case. Recordings have their own worker queue (`WITNESS_RECORD_CONCURRENCY`).
 - **First-run setup** — a new product shows a setup guide (site, optional login, first case, first run) until a case has run.
 - **Scheduled checks** — run a product's cases (or one folder) every 5 minutes to once a day, optionally against another base URL such as production. Results show in **Schedules** in the header; Slack posts when a check starts failing and when it recovers. Migration `20261219210000_schedules`.
@@ -22,6 +25,9 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **Settings menu** — Base URL, Slack, Files, Cursor, and Viewport moved from the header into one **Settings** menu; Login and Schedules stay in the bar, so the header no longer overlaps on narrower screens.
+- **API tokens can't delete all cases** — `DELETE /api/targets/:id/cases` with a token answers 403; it needs a signed-in member.
+- **CI on Node 24 actions** — `actions/checkout@v7`, `pnpm/action-setup@v6`, and `actions/setup-node@v7` (Node 22 for the build), replacing the Node 20 action versions GitHub is retiring.
 - `GET` and `PATCH /api/targets/:id` no longer include the product's cases; use `GET /api/targets/:id/cases` and `GET /api/cases/:id`.
 - **Workbench split into modules** — the 3,300-line `components/workbench.tsx` is now `components/workbench/`: explorer, case pane, run view, product settings, helpers, and hooks for product data, filters, and run polling. Behaviour is unchanged.
 - **Folder order is shared** — dragging folders in the explorer saves the order on the product (`Target.folderOrder`, `PATCH /api/targets/:id` with `folderOrder`), so everyone on the product sees the same order. An order a browser kept locally moves onto the product the first time someone who can edit opens it, if the product has none yet.
@@ -54,7 +60,9 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
-- The workbench header no longer wraps or overlaps on narrower windows; status words in its buttons hide below 1280px.
+- The workbench header no longer wraps or overlaps on narrower windows: product settings sit in one **Settings** menu, and the breadcrumb shortens first.
+- The setup guide on a new product counted a case as "not run" until a run passed, so a product whose first run failed stayed on the guide instead of opening the case. It now steps aside once any case has run.
+- The closed **Errors** drawer could show at the edge of the run pane without taking clicks; the run pane now clips it.
 - **English round trip** — English generated from a case writes When as labeled lines (Persona, Timing, Fixture, Severity, Category, Folder, Viewport, Saved login) and the parser reads them, so **Turn into steps** on generated English no longer turns severity, category, and folder into fixtures or drops Use saved login. `pnpm --filter worker rewrite-english --apply` rewrites generated English on existing cases (backup first; pasted English untouched).
 - **Otherwise steps** — a step after an inline `Otherwise …` no longer fails the case with "uses Otherwise but no previous If step" (pasted English and CSV).
 - **Quoted expects** — `Reads "Saved" and "Done"` expects both phrases instead of the text ` and `.

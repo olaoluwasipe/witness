@@ -55,10 +55,13 @@ export async function PATCH(
       );
     }
     const prompt = parsed.data;
+    // `englishFromSteps` (re-recording): the steps changed, so pasted English would be stale.
+    const fromSteps =
+      typeof body === "object" && body !== null && (body as { englishFromSteps?: unknown }).englishFromSteps === true;
     const fields = persistCaseFields(prompt, {
       incomingSourceEnglish: write?.sourceEnglish,
-      existingSourceEnglish: existing.sourceEnglish,
-      existingVersion: existing.specPromptVersion,
+      existingSourceEnglish: fromSteps ? undefined : existing.sourceEnglish,
+      existingVersion: fromSteps ? null : existing.specPromptVersion,
     });
 
     const updated = await prisma.case.update({

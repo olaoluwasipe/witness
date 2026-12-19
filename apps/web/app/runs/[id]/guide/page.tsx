@@ -1,0 +1,63 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { guideSentenceHtml } from "@witnessai/schema";
+import { requireRun } from "@/lib/auth";
+import { guideImageUrls, loadRunGuide } from "@/lib/run-guide";
+import { GuideToolbar } from "./guide-toolbar";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = { title: "Guide · Witness", robots: { index: false } };
+
+/** A run as a how-to guide: one sentence and one screenshot per step, printable. */
+export default async function RunGuidePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const access = await requireRun(id, "viewer").catch(() => null);
+  if (!access) {
+    notFound();
+  }
+  const guide = await loadRunGuide(access.run.id);
+  if (!guide) {
+    notFound();
+  }
+  const images = await guideImageUrls(guide);
+
+  return (
+    <main className="min-h-screen bg-white text-zinc-900">
+      <div className="mx-auto max-w-3xl px-6 py-12">
+        <GuideToolbar runId={guide.runId} />
+        <h1 className="text-3xl font-semibold tracking-tight">{guide.title}</h1>
+        {guide.product ? <p className="mt-1 text-zinc-500">{guide.product}</p> : null}
+        {guide.partial ? (
+          <p className="mt-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 print:hidden">
+            This run didn&apos;t pass, so the guide stops before the step that failed. Make the guide from a passing run.
+          </p>
+        ) : null}
+        {guide.steps.length === 0 ? (
+          <p className="mt-10 text-zinc-500">This run has no steps to show.</p>
+        ) : (
+          <ol className="mt-10 list-decimal space-y-10 pl-6 marker:font-semibold marker:text-zinc-400">
+            {guide.steps.map((step) => {
+              const image = images.get(step.number);
+              return (
+                <li key={step.number} className="break-inside-avoid">
+                  <p
+                    className="mb-3 text-lg [&_strong]:font-semibold"
+                    dangerouslySetInnerHTML={{ __html: guideSentenceHtml(step.text) }}
+                  />
+                  {image ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={image} alt={`Step ${step.number}`} className="w-full rounded-lg border border-zinc-200" />
+                  ) : null}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        <p className="mt-12 border-t border-zinc-200 pt-4 text-sm text-zinc-400">
+          Recorded by Witness{guide.finishedAt ? ` on ${guide.finishedAt.toISOString().slice(0, 10)}` : ""}.
+        </p>
+      </div>
+    </main>
+  );
+}

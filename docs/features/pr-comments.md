@@ -23,7 +23,7 @@ witness:
     contents: read
     pull-requests: write
   steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Run Witness suite
       id: suite
       continue-on-error: true

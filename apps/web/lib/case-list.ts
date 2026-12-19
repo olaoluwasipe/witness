@@ -161,8 +161,9 @@ export async function caseFacets(targetId: string, filters: CaseListFilters) {
       UNION ALL
       SELECT 'category', (array_agg(c."category" ORDER BY c."createdAt", c."id"))[1]
       FROM "Case" c WHERE c."targetId" = ${targetId} AND c."category" IS NOT NULL GROUP BY lower(c."category")`,
-    prisma.$queryRaw<Array<{ total: bigint; untested: bigint }>>`
-      SELECT count(*) AS total, count(*) FILTER (WHERE ${UNTESTED}) AS untested
+    prisma.$queryRaw<Array<{ total: bigint; untested: bigint; ran: bigint }>>`
+      SELECT count(*) AS total, count(*) FILTER (WHERE ${UNTESTED}) AS untested,
+        count(*) FILTER (WHERE EXISTS (SELECT 1 FROM "Run" r WHERE r."caseId" = c."id")) AS ran
       FROM "Case" c WHERE c."targetId" = ${targetId}`,
   ]);
   const byName = (a: string, b: string) => a.localeCompare(b);
@@ -174,6 +175,7 @@ export async function caseFacets(targetId: string, filters: CaseListFilters) {
   return {
     total: Number(totals[0]?.total ?? 0),
     untested: Number(totals[0]?.untested ?? 0),
+    ran: Number(totals[0]?.ran ?? 0),
     matching: folders.reduce((sum, folder) => sum + folder.count, ungrouped),
     folders,
     ungrouped,

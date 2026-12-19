@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DEVICE_PRESETS, VIEWPORT_KINDS, customViewportItem, parseViewportCatalog, viewportSlug, type RedactedLoginCatalog, type ViewportCatalog, type ViewportItem, type ViewportKind } from "@witnessai/schema";
 import type { Product } from "./types";
 
@@ -864,6 +864,58 @@ export function SlackPanel({
           </div>
         </form>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Less-used product settings (base URL, Slack, files, cursor, viewport) under one header button,
+ * so the header keeps room for the product and case names. Each row keeps its own panel.
+ */
+export function SettingsMenu({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    function onPointer(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-haspopup="true"
+        onClick={() => setOpen((value) => !value)}
+        className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100"
+      >
+        Settings
+        <span className="ml-1 text-zinc-600">▾</span>
+      </button>
+      {/* Hidden rather than unmounted, so a panel's unsaved edits survive closing the menu. */}
+      <div
+        className={`absolute right-0 z-30 mt-2 w-56 flex-col rounded-md border border-zinc-800 bg-zinc-950 py-1 shadow-xl ${open ? "flex" : "hidden"} [&>*]:w-full [&>button]:text-left [&>div>button:first-child]:flex [&>div>button:first-child]:w-full [&>div>button:first-child]:justify-between [&>button]:flex [&>button]:justify-between`}
+      >
+        {children}
+      </div>
     </div>
   );
 }

@@ -137,5 +137,7 @@ export {
   type LocatorSuggestion,
   type LocatorSuggestionKind,
 } from "./locator-suggest";
-export { isSlackWebhookUrl, slackEscape, slackSuiteMessage, type SlackSuiteInput } from "./slack";
+export { isSlackWebhookUrl, slackEscape, slackReason, slackSuiteMessage, type SlackSuiteInput } from "./slack";
 export * from "./record";
+export * from "./guide";
+export * from "./playwright-export";
