@@ -37,15 +37,15 @@ That enqueues a BullMQ job. The worker loads `/fixtures/hello.html`, clicks the 
 - a screenshot
 - a WebM video
 
-Artifacts land in MinIO (`http://localhost:9032`, user `witness` / `witnesssecret`). The hello page polls the run and plays the video.
+Artifacts land in a private MinIO bucket (console `http://localhost:9032`, user `witness` / `witnesssecret`). The run API hands the browser signed URLs; plain object URLs return 403.
 
 ## Environment
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Postgres (`localhost:5433` via Compose; host 5432 is often already taken) |
+| `DATABASE_URL` | Postgres (`localhost:5436` via Compose; host 5432 is often already taken) |
 | `REDIS_URL` | BullMQ |
-| `S3_*` | MinIO (API `localhost:9031`, console `localhost:9032`) |
+| `S3_*` | MinIO (API `localhost:9031`, console `localhost:9032`). `S3_PUBLIC_ENDPOINT` overrides the host in signed artifact URLs when the browser reaches MinIO at a different address. |
 | `WEB_URL` | Control plane (`http://localhost:3201`); worker loads the hello fixture from here |
 | `TARGET_TZ` | `Africa/Lagos` (relative times later) |
 | `DEV_AUTH_BYPASS` | `1` skips Clerk and treats the request as owner of the Local workspace |

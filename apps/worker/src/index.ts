@@ -1,9 +1,10 @@
 import "./env.js";
-import { Worker } from "bullmq";
+import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { prisma } from "@witnessai/db";
 import { RUNS_QUEUE, type RunJobData } from "@witnessai/schema";
 import { runSpec } from "./spec-run.js";
+import { startReaper } from "./reaper.js";
 
 function workerConcurrency() {
   const parsed = Number.parseInt(process.env.WITNESS_WORKER_CONCURRENCY ?? "1", 10);
@@ -27,6 +28,9 @@ const worker = new Worker<RunJobData>(
   { connection, concurrency },
 );
 
+const sweepQueue = new Queue<RunJobData>(RUNS_QUEUE, { connection });
+const stopReaper = startReaper(sweepQueue);
+
 worker.on("completed", (job) => {
   console.log(`run completed: ${job.data.runId}`);
 });
@@ -36,7 +40,9 @@ worker.on("failed", (job, error) => {
 });
 
 async function shutdown() {
+  stopReaper();
   await worker.close();
+  await sweepQueue.close();
   await connection.quit();
   await prisma.$disconnect();
   process.exit(0);

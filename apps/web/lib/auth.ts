@@ -71,6 +71,8 @@ export async function requireAccess(options: { minRole?: Role } = {}): Promise<A
   return { user, workspace, role };
 }
 
+const TOKEN_TOUCH_MS = 5 * 60 * 1000;
+
 async function accessFromBearer(): Promise<Access | null> {
   const authorization = (await headers()).get("authorization");
   if (!authorization || !authorization.toLowerCase().startsWith("bearer")) {
@@ -88,10 +90,13 @@ async function accessFromBearer(): Promise<Access | null> {
   if (!token) {
     throw new AccessError(401, "Invalid API token");
   }
-  await prisma.apiToken.update({
-    where: { id: token.id },
-    data: { lastUsedAt: new Date() },
-  });
+  // CI polls suite runs in a loop; record use at most every few minutes, not on every call.
+  const now = new Date();
+  if (!token.lastUsedAt || now.getTime() - token.lastUsedAt.getTime() > TOKEN_TOUCH_MS) {
+    await prisma.apiToken
+      .update({ where: { id: token.id }, data: { lastUsedAt: now } })
+      .catch(() => undefined);
+  }
   return {
     user: {
       id: token.createdBy.id,
@@ -219,13 +224,21 @@ export async function deleteCurrentWorkspace(userId: string, workspaceId: string
   return remaining[0] ?? null;
 }
 
+// How long a stored Clerk profile (email, name) is trusted before it is refreshed.
+const PROFILE_REFRESH_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Resolve the signed-in user without a Clerk API call or a write on every request.
+ * `auth()` only verifies the session token locally; `currentUser()` is a network call to
+ * Clerk, so it runs only for a first sign-in or when the stored profile is a day old.
+ */
 async function upsertCurrentUser() {
   if (isAuthBypass() || !clerkEnabled()) {
-    return upsertUser({
-      clerkUserId: "dev-bypass",
-      email: "dev@localhost",
-      name: "Local tester",
-    });
+    const existing = await prisma.user.findUnique({ where: { clerkUserId: "dev-bypass" } });
+    return (
+      existing ??
+      upsertUser({ clerkUserId: "dev-bypass", email: "dev@localhost", name: "Local tester" })
+    );
   }
 
   const { auth, currentUser } = await import("@clerk/nextjs/server");
@@ -233,12 +246,28 @@ async function upsertCurrentUser() {
   if (!userId) {
     throw new AccessError(401, "Sign in");
   }
-  const clerkUser = await currentUser();
+
+  const existing = await prisma.user.findUnique({ where: { clerkUserId: userId } });
+  if (existing && Date.now() - existing.updatedAt.getTime() < PROFILE_REFRESH_MS) {
+    return existing;
+  }
+
+  const clerkUser = await currentUser().catch(() => null);
+  if (!clerkUser) {
+    if (existing) {
+      return existing;
+    }
+    throw new AccessError(401, "Sign in");
+  }
   const email =
-    clerkUser?.primaryEmailAddress?.emailAddress ??
-    clerkUser?.emailAddresses[0]?.emailAddress ??
+    clerkUser.primaryEmailAddress?.emailAddress ??
+    clerkUser.emailAddresses[0]?.emailAddress ??
     `${userId}@users.clerk`;
-  const name = [clerkUser?.firstName, clerkUser?.lastName].filter(Boolean).join(" ") || clerkUser?.username || null;
+  const name = [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ") || clerkUser.username || null;
+  if (existing && existing.email === email && existing.name === name) {
+    // Touch updatedAt so the next refresh waits another day.
+    return prisma.user.update({ where: { id: existing.id }, data: { updatedAt: new Date() } });
+  }
   return upsertUser({ clerkUserId: userId, email, name });
 }
 

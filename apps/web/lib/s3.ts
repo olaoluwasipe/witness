@@ -18,15 +18,40 @@ export function s3Bucket() {
   return process.env.S3_BUCKET ?? "witness";
 }
 
-export async function presignGet(key: string, expiresIn = 3600) {
-  const command = new GetObjectCommand({ Bucket: s3Bucket(), Key: key });
-  return getSignedUrl(createS3(), command, { expiresIn });
+let presignClient: S3Client | null = null;
+
+function browserS3() {
+  // Signed URLs are opened by the browser, so sign against the host it can reach.
+  if (!presignClient) {
+    const endpoint = process.env.S3_PUBLIC_ENDPOINT ?? process.env.S3_ENDPOINT ?? "http://localhost:9031";
+    presignClient = new S3Client({
+      region: process.env.S3_REGION ?? "us-east-1",
+      endpoint,
+      forcePathStyle: process.env.S3_FORCE_PATH_STYLE !== "false",
+      credentials: {
+        accessKeyId: process.env.S3_ACCESS_KEY ?? "witness",
+        secretAccessKey: process.env.S3_SECRET_KEY ?? "witnesssecret",
+      },
+    });
+  }
+  return presignClient;
 }
 
-export function publicObjectUrl(key: string) {
-  const endpoint = (process.env.S3_ENDPOINT ?? "http://localhost:9031").replace(/\/$/, "");
-  const bucket = s3Bucket();
-  return `${endpoint}/${bucket}/${key}`;
+const PRESIGN_WINDOW_MS = 60 * 60 * 1000;
+
+/**
+ * Signed GET for an artifact. The signing time is floored to the hour so the URL stays
+ * identical across polls within that hour (the video does not reload every second), and
+ * it stays valid for at least one hour after it is handed out.
+ */
+export async function presignGet(key: string) {
+  const now = Date.now();
+  const signingDate = new Date(now - (now % PRESIGN_WINDOW_MS));
+  const command = new GetObjectCommand({ Bucket: s3Bucket(), Key: key });
+  return getSignedUrl(browserS3(), command, {
+    expiresIn: (2 * PRESIGN_WINDOW_MS) / 1000,
+    signingDate,
+  });
 }
 
 export async function deleteObject(key: string) {

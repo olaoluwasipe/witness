@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, devices, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright";
 import { prisma } from "@witnessai/db";
+import type { Prisma } from "@witnessai/db";
 import {
   caseSpecSchema,
   resolveLoginPersona,
@@ -41,6 +43,7 @@ import { startScreencast } from "./screencast.js";
 import { downloadToFile, isMissingObject, productFileKey, uploadFile, uploadJson } from "./s3.js";
 import { resolveTargetUrl } from "./urls.js";
 import { syncSuiteRunStatus } from "./suite-run.js";
+import { ORPHANED_RUN_NOTE } from "./reaper.js";
 
 const STEP_DWELL_MS = 1_100;
 const ACTION_SETTLE_MS = 350;
@@ -116,6 +119,13 @@ export async function runSpec(runId: string) {
       await prisma.run.update({
         where: { id: runId },
         data: { status: "cancelled", finishedAt: new Date(), problemNote: "Stopped" },
+      });
+    } else {
+      // BullMQ only hands a job out again after the worker that held it stopped renewing its
+      // lock (crashed or was killed). Don't replay steps against the target; close it out.
+      await prisma.run.updateMany({
+        where: { id: runId, status: "running" },
+        data: { status: "error", finishedAt: new Date(), problemNote: ORPHANED_RUN_NOTE },
       });
     }
     await syncSuiteRunStatus(record.suiteRunId);
@@ -1121,73 +1131,55 @@ async function persistOutcome(input: {
   consoleErrors: ConsoleError[];
   networkFailures: NetworkFailure[];
 }) {
-  await prisma.step.deleteMany({ where: { runId: input.runId } });
-  await prisma.artifact.deleteMany({ where: { runId: input.runId } });
-
+  // One transaction, so a crash between writes can't leave steps without their run status
+  // (or a passed run without its artifacts). Ids are made here so every write can be batched.
   const screenshotIds = new Map<string, string>();
+  const artifacts: Prisma.ArtifactCreateManyInput[] = [];
   for (const action of input.actions) {
     if (!action.screenshot || screenshotIds.has(action.screenshot)) {
       continue;
     }
-    const artifact = await prisma.artifact.create({
-      data: {
-        runId: input.runId,
-        kind: "screenshot",
-        s3Key: action.screenshot,
-        contentType: "image/png",
-      },
-    });
-    screenshotIds.set(action.screenshot, artifact.id);
+    const id = randomUUID();
+    screenshotIds.set(action.screenshot, id);
+    artifacts.push({ id, runId: input.runId, kind: "screenshot", s3Key: action.screenshot, contentType: "image/png" });
   }
-
   if (input.videoKey) {
-    await prisma.artifact.create({
-      data: {
-        runId: input.runId,
-        kind: "video",
-        s3Key: input.videoKey,
-        contentType: "video/webm",
-      },
-    });
+    artifacts.push({ runId: input.runId, kind: "video", s3Key: input.videoKey, contentType: "video/webm" });
   }
+  artifacts.push({ runId: input.runId, kind: "trace_json", s3Key: input.traceKey, contentType: "application/json" });
 
-  await prisma.artifact.create({
-    data: {
-      runId: input.runId,
-      kind: "trace_json",
-      s3Key: input.traceKey,
-      contentType: "application/json",
-    },
-  });
-
-  await prisma.step.createMany({
-    data: input.actions.map((action) => ({
-      runId: input.runId,
-      index: action.index,
-      intent: action.caseStepId ?? null,
-      actionType: action.type,
-      selector: action.selector,
-      url: action.url,
-      ok: action.ok,
-      error: action.error,
-      screenshotArtifactId: action.screenshot
-        ? (screenshotIds.get(action.screenshot) ?? null)
-        : null,
-    })),
-  });
-
-  await prisma.run.update({
-    where: { id: input.runId },
-    data: {
-      status: input.status,
-      finishedAt: input.finishedAt,
-      failingStepIndex: input.failingStepIndex,
-      problemNote: input.problemNote,
-      trace: input.trace,
-      consoleErrors: input.consoleErrors,
-      networkFailures: input.networkFailures,
-    },
-  });
+  await prisma.$transaction([
+    prisma.step.deleteMany({ where: { runId: input.runId } }),
+    prisma.artifact.deleteMany({ where: { runId: input.runId } }),
+    prisma.artifact.createMany({ data: artifacts }),
+    prisma.step.createMany({
+      data: input.actions.map((action) => ({
+        runId: input.runId,
+        index: action.index,
+        intent: action.caseStepId ?? null,
+        actionType: action.type,
+        selector: action.selector,
+        url: action.url,
+        ok: action.ok,
+        error: action.error,
+        screenshotArtifactId: action.screenshot
+          ? (screenshotIds.get(action.screenshot) ?? null)
+          : null,
+      })),
+    }),
+    prisma.run.update({
+      where: { id: input.runId },
+      data: {
+        status: input.status,
+        finishedAt: input.finishedAt,
+        failingStepIndex: input.failingStepIndex,
+        problemNote: input.problemNote,
+        trace: input.trace,
+        consoleErrors: input.consoleErrors,
+        networkFailures: input.networkFailures,
+      },
+    }),
+  ]);
 }
 
 function required(value: string | undefined, message: string) {

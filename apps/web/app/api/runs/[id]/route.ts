@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
-import { publicObjectUrl } from "@/lib/s3";
+import { presignGet } from "@/lib/s3";
 import { requireRun } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
 
@@ -25,10 +25,12 @@ export async function GET(
       return NextResponse.json({ error: "Run not found" }, { status: 404 });
     }
 
-    const artifacts = run.artifacts.map((artifact) => ({
-      ...artifact,
-      url: publicObjectUrl(artifact.s3Key),
-    }));
+    const artifacts = await Promise.all(
+      run.artifacts.map(async (artifact) => ({
+        ...artifact,
+        url: await presignGet(artifact.s3Key),
+      })),
+    );
     const { trace: _trace, specSnapshot: _specSnapshot, ...rest } = run;
 
     return NextResponse.json(

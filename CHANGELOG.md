@@ -17,6 +17,10 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- **Private artifacts** — run screenshots, videos, and traces are no longer publicly readable. The MinIO bucket is private and the run API returns signed URLs that stay the same for an hour (so the video does not reload on each poll) and are valid for at least an hour.
+- **Auth cost per request** — requests no longer call Clerk's user API or rewrite the user row each time; the stored profile refreshes once a day. API tokens record `lastUsedAt` at most every 5 minutes.
+- **Stuck runs** — a run left `running` by a crashed worker, or `queued` with its job gone from Redis, becomes `error` with a note to run it again (worker sweep every minute, after a 2-minute grace). A redelivered job closes out its run instead of leaving it running. Run results (steps, artifacts, status) save in one transaction.
+
 - **Run poll** — a failed live-run GET retries and shows **Reconnecting to run…** instead of treating one blip as **Could not load run**; the payload omits `trace` / `specSnapshot`.
 
 - **API tokens** — creating a token no longer 404s (`POST` and `DELETE` share `/api/workspace/tokens`; Clerk no longer `protect()`s `/api`).
