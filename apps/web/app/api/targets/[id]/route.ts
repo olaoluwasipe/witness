@@ -36,7 +36,16 @@ export async function GET(
       include: {
         cases: {
           orderBy: { createdAt: "asc" },
-          include: {
+          // The explorer and case form use the prompt; the compiled spec is the worker's copy.
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            externalId: true,
+            prompt: true,
+            sourceEnglish: true,
+            createdAt: true,
+            updatedAt: true,
             runs: {
               orderBy: { createdAt: "desc" },
               take: 8,
@@ -105,7 +114,16 @@ export async function PATCH(
       include: {
         cases: {
           orderBy: { createdAt: "asc" },
-          include: {
+          // The explorer and case form use the prompt; the compiled spec is the worker's copy.
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            externalId: true,
+            prompt: true,
+            sourceEnglish: true,
+            createdAt: true,
+            updatedAt: true,
             runs: {
               orderBy: { createdAt: "desc" },
               take: 8,
@@ -137,7 +155,7 @@ function serializeTarget<
   T extends {
     loginRecipe: unknown;
     viewport?: unknown;
-    cases?: Array<{ prompt: unknown; spec: unknown }>;
+    cases?: Array<{ prompt: unknown; spec?: unknown }>;
   },
 >(target: T, role: import("@/lib/auth").Role) {
   const caps = capabilities(role);
@@ -148,7 +166,7 @@ function serializeTarget<
     cases: target.cases?.map((testCase) => ({
       ...testCase,
       prompt: revealPromptSecrets(testCase.prompt, caps.canEdit),
-      spec: revealSpecSecrets(testCase.spec, caps.canEdit),
+      ...("spec" in testCase ? { spec: revealSpecSecrets(testCase.spec, caps.canEdit) } : {}),
     })),
     ...caps,
   };

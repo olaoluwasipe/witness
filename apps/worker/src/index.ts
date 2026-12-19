@@ -1,11 +1,12 @@
 import "./env.js";
-import { Queue, Worker } from "bullmq";
+import { DelayedError, Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { prisma } from "@witnessai/db";
 import { RUNS_QUEUE, type RunJobData } from "@witnessai/schema";
 import { runSpec } from "./spec-run.js";
 import { startReaper } from "./reaper.js";
 import { closeAllBrowsers } from "./browser-pool.js";
+import { closePersonaLocks } from "./persona-lock.js";
 
 function workerConcurrency() {
   const parsed = Number.parseInt(process.env.WITNESS_WORKER_CONCURRENCY ?? "1", 10);
@@ -18,13 +19,21 @@ const connection = new Redis(process.env.REDIS_URL ?? "redis://localhost:6379", 
 
 const concurrency = workerConcurrency();
 
+// How long a run whose saved login is busy waits before it is tried again.
+const PERSONA_RETRY_MS = 1_500;
+
 const worker = new Worker<RunJobData>(
   RUNS_QUEUE,
-  async (job) => {
+  async (job, token) => {
     if (job.data.kind !== "spec" && job.data.kind !== "hello") {
       throw new Error(`Unsupported job kind: ${String(job.data.kind)}`);
     }
-    await runSpec(job.data.runId);
+    const outcome = await runSpec(job.data.runId);
+    if (outcome === "deferred") {
+      // Free this slot for runs that can start now; the run stays queued.
+      await job.moveToDelayed(Date.now() + PERSONA_RETRY_MS, token);
+      throw new DelayedError();
+    }
   },
   { connection, concurrency },
 );
@@ -45,6 +54,7 @@ async function shutdown() {
   await worker.close();
   await sweepQueue.close();
   await closeAllBrowsers();
+  await closePersonaLocks();
   await connection.quit();
   await prisma.$disconnect();
   process.exit(0);

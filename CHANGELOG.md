@@ -6,6 +6,10 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **Live browser stream** — the workbench streams frames over one Server-Sent Events connection (`/api/runs/:id/frames`) instead of fetching a JPEG every 120 ms, each with its own access check.
+- **Explorer refresh** — starting or finishing a run refreshes only that case's runs (`/api/targets/:id/case-runs`, about 0.6 KB) instead of reloading every case (289 KB on a 137-case product). The product load no longer sends each case's compiled spec (289 KB → 190 KB).
+- **Busy saved login** — a run whose login is in use by another run stays `queued` and is retried every 1.5 s, instead of holding a worker slot while it waits; other cases run in that slot.
+
 - **Fast CI runs** — suite runs skip the slow motion, per-step hold, smooth scroll, and painted cursor that make workbench videos watchable; `WITNESS_RUN_PACE=watch|fast` forces one pace. Ten 5-step Hello cases went from 99.5 s to 5.9 s.
 - **Reused Chromium** — the worker keeps Chromium open between runs (one fresh browser context per run, recycled every 100 runs). A warm workbench Hello run went from 7.4 s to 6.4 s.
 - **Bulk enqueue** — Run all and suite runs create their runs in one insert and enqueue them in one Redis call on a shared connection, instead of a new connection per case.

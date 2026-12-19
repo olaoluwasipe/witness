@@ -81,6 +81,7 @@ type NetworkFailure = {
 
 type Run = {
   id: string;
+  caseId: string | null;
   status: string;
   problemNote: string | null;
   failingStepIndex: number | null;
@@ -577,6 +578,40 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     return data;
   }, [productId]);
 
+  /**
+   * Refresh run summaries for a few cases (run dots, run lists, batch progress) without
+   * reloading every case's prompt. Falls back to nothing on error; the next refresh catches up.
+   */
+  const refreshCaseRuns = useCallback(
+    async (caseIds: string[]) => {
+      const ids = [...new Set(caseIds)].slice(0, 100);
+      if (ids.length === 0) {
+        return;
+      }
+      const response = await fetch(
+        `/api/targets/${productId}/case-runs?ids=${ids.map(encodeURIComponent).join(",")}`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) {
+        return;
+      }
+      const data = (await response.json()) as { cases?: Array<{ id: string; runs: RunSummary[] }> };
+      const runsByCase = new Map((data.cases ?? []).map((item) => [item.id, item.runs]));
+      setProduct((current) =>
+        current
+          ? {
+              ...current,
+              cases: current.cases.map((item) => {
+                const runs = runsByCase.get(item.id);
+                return runs ? { ...item, runs } : item;
+              }),
+            }
+          : current,
+      );
+    },
+    [productId],
+  );
+
   const loadTestFiles = useCallback(async () => {
     const response = await fetch(`/api/targets/${productId}/files`, { cache: "no-store" });
     if (!response.ok) {
@@ -785,13 +820,14 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   }, [runId, runStatus, poll]);
 
   const previousRunStatus = useRef<string | undefined>(undefined);
+  const runCaseId = run?.caseId;
   useEffect(() => {
     const wasLive = Boolean(previousRunStatus.current && LIVE_RUN_STATUSES.includes(previousRunStatus.current));
     previousRunStatus.current = runStatus;
-    if (wasLive && runStatus && TERMINAL_RUN_STATUSES.includes(runStatus)) {
-      void loadProduct().catch(() => undefined);
+    if (wasLive && runStatus && TERMINAL_RUN_STATUSES.includes(runStatus) && runCaseId) {
+      void refreshCaseRuns([runCaseId]).catch(() => undefined);
     }
-  }, [runId, runStatus, loadProduct]);
+  }, [runId, runStatus, runCaseId, refreshCaseRuns]);
 
   useEffect(() => {
     if (!run) {
@@ -1084,7 +1120,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
         throw new Error("Runs were not created");
       }
       setBatch({ items, stopped: false });
-      await loadProduct();
+      await refreshCaseRuns(items.map((item) => item.caseId));
       setRun(null);
       setExpandedCaseIds((current) => new Set(current).add(first.caseId));
       setSelection({ kind: "run", caseId: first.caseId, runId: first.runId });
@@ -1110,7 +1146,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       if (!data.id) {
         throw new Error("Run was not created");
       }
-      await loadProduct();
+      await refreshCaseRuns([testCase.id]);
       setRun(null);
       setExpandedCaseIds((current) => new Set(current).add(testCase.id));
       setSelection({ kind: "run", caseId: testCase.id, runId: data.id });
@@ -2235,43 +2271,16 @@ function LiveBrowser({
   const [frame, setFrame] = useState<string | null>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    let current: string | null = null;
-
-    async function pull() {
-      try {
-        const response = await fetch(`/api/runs/${runId}/frame`, { cache: "no-store" });
-        if (!response.ok || response.status === 204 || cancelled) {
-          return;
-        }
-        const blob = await response.blob();
-        if (blob.size === 0 || cancelled) {
-          return;
-        }
-        const next = URL.createObjectURL(blob);
-        const previous = current;
-        current = next;
-        setFrame(next);
-        if (previous) {
-          URL.revokeObjectURL(previous);
-        }
-      } catch {
-        /* keep last frame */
+    // One streamed connection per viewer; each event is the newest JPEG the worker painted.
+    const source = new EventSource(`/api/runs/${runId}/frames`);
+    source.addEventListener("frame", (event) => {
+      const data = (event as MessageEvent<string>).data;
+      if (data) {
+        setFrame(`data:image/jpeg;base64,${data}`);
       }
-    }
-
-    void pull();
-    const timer = window.setInterval(() => {
-      void pull();
-    }, 120);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      if (current) {
-        URL.revokeObjectURL(current);
-      }
-    };
+    });
+    source.addEventListener("end", () => source.close());
+    return () => source.close();
   }, [runId]);
 
   if (!frame) {

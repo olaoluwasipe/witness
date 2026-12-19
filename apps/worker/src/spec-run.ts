@@ -36,7 +36,7 @@ import {
   sessionLooksStale,
 } from "./auth/recipes.js";
 import { createCancelWatch, RunCancelledError } from "./cancel.js";
-import { acquirePersonaLock } from "./persona-lock.js";
+import { tryAcquirePersonaLock, type PersonaLock } from "./persona-lock.js";
 import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
 import { clickLocator, fillLocator, installPointer, movePointerTo } from "./pointer.js";
 import { startScreencast } from "./screencast.js";
@@ -86,7 +86,10 @@ type TargetConfig = {
 type ConsoleError = NonNullable<Trace["console"]>[number];
 type NetworkFailure = NonNullable<Trace["networkFailures"]>[number];
 
-export async function runSpec(runId: string) {
+/** `deferred`: the run's saved login is busy; the caller should put the job back on the queue. */
+export type RunOutcome = "done" | "deferred";
+
+export async function runSpec(runId: string): Promise<RunOutcome> {
   const startedAt = new Date();
   const record = await prisma.run.findUnique({
     where: { id: runId },
@@ -107,12 +110,25 @@ export async function runSpec(runId: string) {
     });
     await syncSuiteRunStatus(record.suiteRunId);
     await cancel.close();
-    return;
+    return "done";
   }
 
   const { spec, sealedSpec, target } = loadSpecAndTarget(record);
   target.pace = runPace({ suiteRunId: record.suiteRunId, showCursor: target.showCursor });
   target.showCursor = target.showCursor && target.pace.allowCursor;
+
+  // Take the saved login's lock before claiming, so a run waiting on it stays `queued` and
+  // frees this worker slot for runs that can go now.
+  let personaLock: PersonaLock | null = null;
+  const lockName = record.status === "queued" ? personaLockName(target, spec) : null;
+  if (lockName && target.id) {
+    personaLock = await tryAcquirePersonaLock(target.id, lockName);
+    if (!personaLock) {
+      await cancel.dispose();
+      return "deferred";
+    }
+  }
+
   const claimed = await prisma.run.updateMany({
     where: { id: runId, status: "queued" },
     data: { status: "running", startedAt, specSnapshot: sealedSpec },
@@ -131,9 +147,10 @@ export async function runSpec(runId: string) {
         data: { status: "error", finishedAt: new Date(), problemNote: ORPHANED_RUN_NOTE },
       });
     }
+    await personaLock?.release().catch(() => undefined);
     await syncSuiteRunStatus(record.suiteRunId);
     await cancel.close();
-    return;
+    return "done";
   }
 
   const workDir = await mkdtemp(join(tmpdir(), "witness-spec-"));
@@ -151,7 +168,6 @@ export async function runSpec(runId: string) {
   let closed = false;
   let stopScreencast: () => Promise<void> = async () => undefined;
   let cancelTimer: ReturnType<typeof setInterval> | undefined;
-  let personaLock: { release: () => Promise<void> } | null = null;
 
   const closeBrowser = async () => {
     if (closed) {
@@ -181,11 +197,6 @@ export async function runSpec(runId: string) {
     const recipe = resolved?.recipe ?? null;
     const personaName = resolved?.name ?? "default";
     const shouldLogin = Boolean(recipe && target.id && shouldUseSavedLogin(spec.setup));
-    const shouldLock = Boolean(
-      target.id && shouldUseSavedLogin(spec.setup) && !isAnonymousPersona(spec.setup?.persona),
-    );
-    personaLock =
-      shouldLock && target.id ? await acquirePersonaLock(target.id, personaName, cancel) : null;
     const storedState = shouldLogin ? await loadStorageState(recipe) : undefined;
     let signedInWithCredentials = false;
     const viewportItem = resolveRunViewport(target.viewportCatalog, spec.setup?.viewport);
@@ -538,7 +549,7 @@ export async function runSpec(runId: string) {
           networkFailures,
         },
       });
-      return;
+      return "done";
     }
     const message = error instanceof Error ? error.message : "Spec run failed";
     await prisma.run.update({
@@ -557,6 +568,21 @@ export async function runSpec(runId: string) {
     await syncSuiteRunStatus(record.suiteRunId).catch(() => undefined);
     await cancel.close().catch(() => undefined);
     await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+  return "done";
+}
+
+/** The saved login this run signs in as, if it needs one to itself; null otherwise. */
+function personaLockName(target: TargetConfig, spec: CaseSpec): string | null {
+  if (!target.id || !shouldUseSavedLogin(spec.setup) || isAnonymousPersona(spec.setup?.persona)) {
+    return null;
+  }
+  try {
+    const resolved = resolveLoginPersona(openLoginCatalog(target.loginRecipe), spec.setup);
+    // An unknown login fails inside the run with a clear message; nothing to lock.
+    return resolved ? (resolved.name ?? "default") : null;
+  } catch {
+    return null;
   }
 }
 

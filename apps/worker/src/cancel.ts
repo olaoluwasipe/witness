@@ -32,6 +32,10 @@ export function createCancelWatch(runId: string) {
 
   return {
     check,
+    /** Disconnect but keep any cancel flag, for a run that is going back on the queue. */
+    async dispose() {
+      await redis.quit().catch(() => undefined);
+    },
     async close() {
       await redis.del(runCancelKey(runId)).catch(() => undefined);
       await redis.quit().catch(() => undefined);
