@@ -6,6 +6,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Record file uploads** — a click that opens a file picker in the recorder lists the product's test files; picking one records an upload step, named after the file input or, when the input is hidden, the button that opens it.
+- **Signed-in cases in Playwright exports** — cases that use a saved login export inside `test.describe("Signed in as …")`, signing in once per worker the way Witness does, with the username and password read from `WITNESS_<LOGIN>_USERNAME` / `_PASSWORD` (stored sessions from `WITNESS_<LOGIN>_STORAGE_STATE`). Uploads export too, from `./files`.
 - **Re-record from a step** — when a case breaks because the page changed, **Re-record from this step** under the failing step in **Errors** (or **Re-record** in the header) replays the steps before it in the recorder, then hands you the browser to record the rest. **Save changes** replaces that step and those after it and rewrites the English; **After the last step** adds to the end. A kept step that fails on replay hands over at that step with the reason.
 - **Case guides** — **Guide** on a passed run opens it as a how-to: one plain sentence and the step's screenshot per step, secrets never shown. Print or save as PDF, download one self-contained HTML file, or copy as Markdown (`GET /api/runs/:id/guide?format=md|html`).
 - **Playwright export** — **Export** downloads the open case as a `.spec.ts`; **Actions → Export to Playwright** downloads every case in the product as one file. Locators fall back the way Witness's do, branches and guards become `if` blocks, expects become `expect` calls, and secrets are read from `WITNESS_*` environment variables instead of being written into the file (`GET /api/cases/:id/playwright`, `GET /api/targets/:id/playwright`).
@@ -25,6 +27,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **Count checks count visible elements only** — an element-count expect or guard no longer counts hidden elements, so "0 Delete buttons" passes when the button is only hidden. A case that relied on counting hidden elements now sees fewer.
+- **File steps can target a button** — when no labelled file input matches, a file step clicks the element with that name and gives the file to the picker it opens.
 - **Settings menu** — Base URL, Slack, Files, Cursor, and Viewport moved from the header into one **Settings** menu; Login and Schedules stay in the bar, so the header no longer overlaps on narrower screens.
 - **API tokens can't delete all cases** — `DELETE /api/targets/:id/cases` with a token answers 403; it needs a signed-in member.
 - **CI on Node 24 actions** — `actions/checkout@v7`, `pnpm/action-setup@v6`, and `actions/setup-node@v7` (Node 22 for the build), replacing the Node 20 action versions GitHub is retiring.

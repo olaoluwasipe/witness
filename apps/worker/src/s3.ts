@@ -1,5 +1,6 @@
 import {
   GetObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -89,4 +90,21 @@ export function productFileKey(targetId: string, name: string) {
   const base = name.split(/[/\\]/).pop()?.trim() ?? "";
   const cleaned = base.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "file";
   return { key: `targets/${targetId}/files/${cleaned}`, name: cleaned };
+}
+
+/** Names of a product's test files (Settings → Files), A–Z. */
+export async function listProductFiles(targetId: string) {
+  const prefix = `targets/${targetId}/files/`;
+  const names: string[] = [];
+  let token: string | undefined;
+  do {
+    const page = await createS3().send(
+      new ListObjectsV2Command({ Bucket: s3Bucket(), Prefix: prefix, ContinuationToken: token }),
+    );
+    for (const item of page.Contents ?? []) {
+      if (item.Key && item.Key.length > prefix.length) names.push(item.Key.slice(prefix.length));
+    }
+    token = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (token);
+  return names.sort((a, b) => a.localeCompare(b));
 }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
-import { caseSpecSchema, playwrightFileName, playwrightSpec, type PlaywrightExportCase } from "@witnessai/schema";
+import { caseSpecSchema, parseLoginCatalog, playwrightFileName, playwrightSpec, type PlaywrightExportCase } from "@witnessai/schema";
 import { requireTarget } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
 
@@ -27,7 +27,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     if (cases.length === 0) {
       return NextResponse.json({ error: "This product has no cases to export" }, { status: 422 });
     }
-    return new Response(playwrightSpec({ product: target.name, baseUrl: target.baseUrl, cases }), {
+    return new Response(playwrightSpec({ product: target.name, baseUrl: target.baseUrl, cases, logins: parseLoginCatalog(target.loginRecipe) }), {
       headers: {
         "Content-Type": "text/plain; charset=utf-8",
         "Content-Disposition": `attachment; filename="${playwrightFileName(target.name)}"`,

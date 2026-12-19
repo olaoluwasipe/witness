@@ -2,7 +2,7 @@
 
 ## What it does
 
-A product can store files used by cases (invoices, CSVs, photos). A **set** step with kind **file** uploads that file into an `<input type="file">` instead of typing the name.
+A product can store files used by cases (invoices, CSVs, photos). A **set** step with kind **file** uploads that file into an `<input type="file">` instead of typing the name. The target is the file input's label; when the input is hidden behind a button (an "Attach receipt" button that opens the file picker), the target can be the button's name, and the run clicks it and gives the picker the file.
 
 Missing files fail the run (`No test file "invoice.pdf" on this product`). One file per step.
 

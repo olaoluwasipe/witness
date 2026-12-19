@@ -736,6 +736,9 @@ export async function executeStep(
       };
     }
     case "set": {
+      if (step.as === "file") {
+        return setFileStep(page, step, target, workDir);
+      }
       const found = await resolveLocator(
         page,
         required(step.target, "set needs a target"),
@@ -744,20 +747,6 @@ export async function executeStep(
         locateKind(step),
       );
       await showInView(found.locator, target.pace);
-      if (step.as === "file") {
-        const dest = await downloadProductFile(
-          target.id,
-          required(step.value, "set needs a file name"),
-          workDir,
-        );
-        await found.locator.setInputFiles(dest);
-        return {
-          type: "fill",
-          selector: found.selector,
-          candidates: found.candidates,
-          value: step.value ?? null,
-        };
-      }
       await fillLocator(page, found.locator, required(step.value, "set needs a value"), target.showCursor);
       return {
         type: "fill",
@@ -991,6 +980,7 @@ function urlMatches(current: string, expected: string, match: "contains" | "equa
   }
 }
 
+/** Counts only elements a person could see: a hidden form's button isn't "on the page". */
 async function countElements(
   page: Page,
   target: string,
@@ -998,19 +988,19 @@ async function countElements(
   config: TargetConfig,
 ) {
   if (/^[#.\[*]/.test(target) || target.includes(">>")) {
-    return page.locator(target).count();
+    return page.locator(target).filter({ visible: true }).count();
   }
   if (kind && kind !== "any") {
     const css = targetKindDef(kind).css;
     if (css) {
-      return page.locator(css).filter({ hasText: target }).count();
+      return page.locator(css).filter({ hasText: target, visible: true }).count();
     }
   }
   try {
     const found = await resolveLocator(page, target, config.selectorPreference, "any", kind ?? "any");
-    return found.locator.count();
+    return found.locator.filter({ visible: true }).count();
   } catch {
-    return page.getByText(target, { exact: false }).count();
+    return page.getByText(target, { exact: false }).filter({ visible: true }).count();
   }
 }
 
@@ -1275,6 +1265,33 @@ async function recordAssumedFixtures(
       error: null,
     }),
   );
+}
+
+/**
+ * Upload a test file: into the file input with that label, or, when the input is hidden behind
+ * a button ("Upload invoice"), through the file picker that clicking the button opens.
+ */
+async function setFileStep(page: Page, step: CaseSpecActionStep, target: TargetConfig, workDir: string) {
+  const name = required(step.target, "set needs a target");
+  const dest = await downloadProductFile(target.id, required(step.value, "set needs a file name"), workDir);
+  let input: Awaited<ReturnType<typeof resolveLocator>>;
+  try {
+    input = await resolveLocator(page, name, target.selectorPreference, "fill", "file");
+  } catch (error) {
+    const opener = await resolveLocator(page, name, target.selectorPreference, "click", "any").catch(() => null);
+    if (!opener) {
+      throw error;
+    }
+    await showInView(opener.locator, target.pace);
+    const chooser = page.waitForEvent("filechooser", { timeout: 5_000 });
+    await clickLocator(page, opener.locator, target.showCursor);
+    await (await chooser.catch(() => {
+      throw new Error(`Clicking "${name}" didn't open a file picker`);
+    })).setFiles(dest);
+    return { type: "fill" as const, selector: opener.selector, candidates: opener.candidates, value: step.value ?? null };
+  }
+  await input.locator.setInputFiles(dest);
+  return { type: "fill" as const, selector: input.selector, candidates: input.candidates, value: step.value ?? null };
 }
 
 async function downloadProductFile(targetId: string | undefined, name: string, destDir: string) {

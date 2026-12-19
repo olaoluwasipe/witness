@@ -11,6 +11,7 @@
 | Click a dropdown | Witness lists its options; picking one records `choose <option> in <label>` |
 | Enter in a field | `submit` |
 | **Check text**, then click text | `assert` that the text is shown |
+| Click something that opens a file picker | Witness lists the product's test files (**Settings → Files**); picking one records `set <field> as file = <name>`, named after the file input's label, or after the button you clicked when the input is hidden |
 | **Go to /path** | `open /path` |
 
 Steps are named the way a person would (label, accessible name, text, placeholder), and each name is checked against the page: the recorder confirms the name finds the element you clicked, falls back to its `data-testid`, and marks the step "Another element matches this name first" when neither is certain. Scrolling and Tab move around without adding steps. Remove a step with ✕, give the case a title (and folder), and **Save case**; it opens in the editor like any other case.
@@ -35,7 +36,7 @@ Anyone writing a first case, or a case for a flow that's quicker to show than to
 4. Title it and **Save case**, then **Run case**.
 5. Rename a button in the app so the case fails. Open the run's **Errors**, click **Re-record from this step**, **Start recording**, click the renamed button, and **Save changes**. Run it again.
 
-API (members; a recording belongs to whoever started it): `POST /api/targets/:id/recordings` with `{ route, persona? }` (or `{ caseId, fromStepId }` to replay a saved case up to that step; `fromStepId: null` replays all of it) returns `{ id }`; `POST /api/recordings/:id` sends `{ type: "click" | "check", x, y }` (fractions of the page), `{ type: "type", text }`, `{ type: "press", key }`, `{ type: "choose", value }`, `{ type: "goto", route }`, or `{ type: "scroll", dy }`; `GET /api/recordings/:id?after=n` returns new events; `GET /api/recordings/:id/frames` streams the page; `DELETE /api/recordings/:id` closes it.
+API (members; a recording belongs to whoever started it): `POST /api/targets/:id/recordings` with `{ route, persona? }` (or `{ caseId, fromStepId }` to replay a saved case up to that step; `fromStepId: null` replays all of it) returns `{ id }`; `POST /api/recordings/:id` sends `{ type: "click" | "check", x, y }` (fractions of the page), `{ type: "type", text }`, `{ type: "press", key }`, `{ type: "choose", value }`, `{ type: "upload", name }` (after a `files` event), `{ type: "goto", route }`, or `{ type: "scroll", dy }`; `GET /api/recordings/:id?after=n` returns new events; `GET /api/recordings/:id/frames` streams the page; `DELETE /api/recordings/:id` closes it.
 
 Recordings use their own worker queue (`WITNESS_RECORD_CONCURRENCY`, default 2), so they never wait behind runs or hold up a suite.
 
@@ -45,9 +46,12 @@ Recordings use their own worker queue (`WITNESS_RECORD_CONCURRENCY`, default 2),
 
 Re-record: a five-step form case whose button was renamed failed at step 4; **Re-record from this step** replayed steps 1–3 (shown as kept), the new button click and text check were recorded, **Save changes** rewrote the case and its English, and the case passed. A replay that broke on a kept step handed over at that step with the reason; a `caseId` from another product is refused (404).
 
+Uploads: on a page with a labelled file input and a hidden one behind an "Attach receipt" button, both clicks opened the file list, each recorded an upload step (named "Invoice" and "Attach receipt"), the page showed both files arrived, and the saved case ran and passed.
+
 ## Known gaps
 
-- Hover-only menus, drag and drop, file uploads, and right-clicks aren't recorded.
+- Hover-only menus, drag and drop, and right-clicks aren't recorded.
+- An upload records one file from the product's test files; files from your computer have to be added under **Settings → Files** first.
 - Custom (non-native) dropdowns record as clicks on the menu and its option, which works but reads less clearly than `choose`.
 - Clicks inside iframes are not recorded.
 - Shortcuts with Ctrl/Cmd/Alt are not sent to the page.

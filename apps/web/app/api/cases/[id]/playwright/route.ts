@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { caseSpecSchema, playwrightFileName, playwrightSpec } from "@witnessai/schema";
+import { caseSpecSchema, parseLoginCatalog, playwrightFileName, playwrightSpec } from "@witnessai/schema";
 import { requireCase } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
 
@@ -18,6 +18,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const source = playwrightSpec({
       product: testCase.target?.name ?? testCase.title,
       baseUrl: testCase.target?.baseUrl ?? null,
+      logins: parseLoginCatalog(testCase.target?.loginRecipe),
       cases: [{ title: testCase.title, spec: spec.data }],
     });
     return new Response(source, {

@@ -4,7 +4,7 @@
 
 A case can assert more than visible text. Expects are a list you edit in the form (or CSV/English). They run after the steps and **fail the run** if they do not match.
 
-Kinds: **text**, **field**, **url** (contains or equals), **status** (HTTP, optional method + URL substring), **count** (element count, optional `as` kind), **no JS**.
+Kinds: **text**, **field**, **url** (contains or equals), **status** (HTTP, optional method + URL substring), **count** (how many visible elements match, optional `as` kind; hidden ones don't count), **no JS**.
 
 The same check kinds (except no JS) work as **if / unless** on a step and as an **If** block check. A failed guard skips; it does not fail the run.
 

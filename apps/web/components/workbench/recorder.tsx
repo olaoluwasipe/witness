@@ -103,6 +103,7 @@ export function Recorder({
   const [url, setUrl] = useState<string | null>(null);
   const [mode, setMode] = useState<"click" | "check">("click");
   const [options, setOptions] = useState<{ target: string; options: string[] } | null>(null);
+  const [files, setFiles] = useState<{ target: string; files: string[] } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [title, setTitle] = useState(base?.prompt.what.title ?? "");
   const [folder, setFolder] = useState(base?.prompt.when.folder ?? "");
@@ -218,6 +219,8 @@ export function Recorder({
           if (event.message) setMessage(event.message);
         } else if (event.kind === "options") {
           setOptions({ target: event.target, options: event.options });
+        } else if (event.kind === "files") {
+          setFiles({ target: event.target, files: event.files });
         } else if (event.kind === "error") {
           setMessage(event.message);
         } else if (event.kind === "status") {
@@ -511,6 +514,36 @@ export function Recorder({
                       ))}
                     </div>
                     <button type="button" onClick={() => setOptions(null)} className="mt-1 px-1 text-[11px] text-zinc-500 hover:text-zinc-200">
+                      Cancel
+                    </button>
+                  </div>
+                ) : null}
+                {files ? (
+                  <div className="absolute left-1/2 top-6 w-72 -translate-x-1/2 rounded-md border border-zinc-700 bg-zinc-900 p-2 shadow-xl">
+                    <p className="px-1 pb-1 text-[11px] text-zinc-400">Upload to {files.target}</p>
+                    {files.files.length === 0 ? (
+                      <p className="px-1 py-2 text-xs text-zinc-400">
+                        This product has no test files yet. Add one under Settings → Files, then click the upload again.
+                      </p>
+                    ) : (
+                      <div className="max-h-64 overflow-auto">
+                        {files.files.map((name) => (
+                          <button
+                            key={name}
+                            type="button"
+                            onClick={() => {
+                              send({ type: "upload", name });
+                              setFiles(null);
+                              frameRef.current?.focus();
+                            }}
+                            className="block w-full truncate rounded px-2 py-1 text-left text-xs text-zinc-200 hover:bg-zinc-800"
+                          >
+                            {name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <button type="button" onClick={() => setFiles(null)} className="mt-1 px-1 text-[11px] text-zinc-500 hover:text-zinc-200">
                       Cancel
                     </button>
                   </div>

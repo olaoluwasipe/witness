@@ -1,5 +1,6 @@
 import { activeGuard, isBranchStep, type CaseSpec, type CaseSpecActionStep, type CaseSpecStep, type StepGuard } from "./case-spec";
 import { targetKindDef, type TargetKind } from "./target-kind";
+import { personaSlug, resolveLoginPersona, shouldUseSavedLogin, type LoginCatalog, type LoginRecipe } from "./login-recipe";
 
 /**
  * Export cases as a Playwright test file. The output runs with `npx playwright test` and needs
@@ -12,6 +13,8 @@ export type PlaywrightExportInput = {
   product: string;
   baseUrl: string | null;
   cases: PlaywrightExportCase[];
+  /** The product's saved logins. Only URLs and selectors are written; usernames and passwords come from env. */
+  logins?: LoginCatalog;
 };
 
 type Ctx = {
@@ -82,16 +85,16 @@ function locator(name: string, kind: TargetKind | undefined, ctx: Ctx): string {
   }
 }
 
-/** Count the way Witness does: a CSS selector as is, else the kind's elements containing the text. */
+/** Count the way Witness does: visible elements only; a CSS selector as is, else the kind's elements containing the text. */
 function countLocator(target: string, kind: TargetKind | undefined, ctx: Ctx): string {
   if (/^[#.\[*]/.test(target) || target.includes(">>")) {
-    return `page.locator(${str(target)})`;
+    return `page.locator(${str(target)}).filter({ visible: true })`;
   }
   const css = kind && kind !== "any" ? targetKindDef(kind).css : undefined;
   if (css) {
-    return `page.locator(${str(css)}).filter({ hasText: ${str(target)} })`;
+    return `page.locator(${str(css)}).filter({ hasText: ${str(target)}, visible: true })`;
   }
-  return locator(target, kind, ctx);
+  return `${locator(target, kind, ctx)}.filter({ visible: true })`;
 }
 
 function stepKind(step: CaseSpecActionStep): TargetKind | undefined {
@@ -180,7 +183,9 @@ function actionLines(step: CaseSpecActionStep, ctx: Ctx): string[] {
       if (!target) return [`// Skipped: "set" with no field.`];
       if (step.as === "file") {
         ctx.files.add(value);
-        return [`await ${at()}.setInputFiles(${str(`files/${value}`)});`];
+        ctx.helpers.add("upload");
+        ctx.helpers.add("find");
+        return [`await upload(page, ${str(target)}, ${str(`files/${value}`)});`];
       }
       if (step.secret) {
         const name = envName(target, ctx);
@@ -246,6 +251,58 @@ function stepLines(steps: CaseSpecStep[], ctx: Ctx): string[] {
 }
 
 const HELPERS: Record<string, string> = {
+  signIn: `type Login = {
+  loginUrl: string;
+  username: string;
+  password: string;
+  usernameSelector?: string;
+  passwordSelector?: string;
+  submitSelector?: string;
+  successSelector?: string;
+};
+
+const sessions = new Map<Login, Promise<Awaited<ReturnType<BrowserContext["storageState"]>>>>();
+
+/** Sign in once per worker, the way Witness does, and reuse the session for every test that needs it. */
+function session(browser: Browser, login: Login) {
+  if (!sessions.has(login)) {
+    sessions.set(login, (async () => {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const loginUrl = new URL(login.loginUrl, BASE_URL).href;
+      await page.goto(loginUrl);
+      await loginField(page, login.usernameSelector, /^(e-?mail( address)?|user ?name|user ?id|login|user)$/i).fill(login.username);
+      await loginField(page, login.passwordSelector, /^(password|passcode|current password)$/i).fill(login.password);
+      const submit = login.submitSelector
+        ? byNameOrSelector(page, login.submitSelector)
+        : page
+            .getByRole("button", { name: /^(sign[ -]?in|log[ -]?in|login|submit|continue)$/i })
+            .or(page.locator('button[type="submit"], input[type="submit"]'));
+      await submit.first().click();
+      if (login.successSelector) {
+        await page.locator(login.successSelector).first().waitFor({ state: "visible", timeout: 15_000 });
+      } else {
+        await page.waitForURL((url) => url.pathname !== new URL(loginUrl).pathname, { timeout: 15_000 }).catch(() => {
+          throw new Error(\`Signing in at \${loginUrl} didn't leave the login page. Check the WITNESS_*_USERNAME and WITNESS_*_PASSWORD variables.\`);
+        });
+      }
+      const state = await context.storageState();
+      await context.close();
+      return state;
+    })());
+  }
+  return sessions.get(login)!;
+}
+
+function byNameOrSelector(page: Page, value: string): Locator {
+  return /^[#.\\[*]/.test(value) || value.includes(">>") || value.startsWith("//")
+    ? page.locator(value)
+    : field(page, value).or(page.getByRole("button", { name: value }));
+}
+
+function loginField(page: Page, selector: string | undefined, names: RegExp): Locator {
+  return (selector ? byNameOrSelector(page, selector) : page.getByLabel(names).or(page.getByPlaceholder(names))).first();
+}`,
   find: `/** Find something the way Witness does: test id, then role, label, placeholder, then text. */
 function find(page: Page, name: string): Locator {
   return page
@@ -274,6 +331,17 @@ async function choose(page: Page, target: Locator, value: string) {
   const option = page.getByRole("option", { name: value });
   await ((await option.count()) > 0 ? option.first() : page.getByText(value).first()).click();
 }`,
+  upload: `/** Upload into the file input with this label, or through the picker a button with this name opens. */
+async function upload(page: Page, name: string, file: string) {
+  const input = page.getByLabel(name).and(page.locator('input[type="file"]'));
+  if ((await input.count()) > 0) {
+    await input.first().setInputFiles(file);
+    return;
+  }
+  const chooser = page.waitForEvent("filechooser");
+  await find(page, name).first().click();
+  await (await chooser).setFiles(file);
+}`,
   submit: `/** Submit the form: its submit button if there is one, otherwise Enter. */
 async function submit(page: Page) {
   const button = page.locator('button[type="submit"], input[type="submit"]').first();
@@ -299,7 +367,7 @@ async function shows(target: Locator, value: string) {
 }`,
 };
 
-function caseBlock(entry: PlaywrightExportCase, ctx: Ctx): string[] {
+function caseBlock(entry: PlaywrightExportCase & { unresolvedLogin?: string }, ctx: Ctx): string[] {
   const local: Ctx = { ...ctx, responses: false };
   const body = stepLines(entry.spec.steps, local);
   const expects = entry.spec.expects.flatMap((check) => expectation(check, local));
@@ -307,9 +375,8 @@ function caseBlock(entry: PlaywrightExportCase, ctx: Ctx): string[] {
   const wantsErrors = entry.spec.expects.some((check) => check.kind === "no_js_errors");
   const setup = entry.spec.setup;
   const lines: string[] = [];
-  if (setup?.persona?.trim() || setup?.useSavedLogin) {
-    ctx.notes.add("signin");
-    lines.push(`// Witness runs this signed in as "${setup?.persona?.trim() || "the saved login"}". Point storageState at that session.`);
+  if (entry.unresolvedLogin) {
+    lines.push(`// Witness signs in as "${entry.unresolvedLogin}" for this case, but the product has no saved login by that name.`);
   }
   if (setup?.viewport?.trim()) {
     lines.push(`// Witness runs this at the "${setup.viewport.trim()}" viewport.`);
@@ -332,16 +399,68 @@ function caseBlock(entry: PlaywrightExportCase, ctx: Ctx): string[] {
   return [`test(${str(entry.title)}, async ({ page }) => {`, ...indent(lines), `});`];
 }
 
+function envPrefix(persona: string) {
+  return `WITNESS_${personaSlug(persona).toUpperCase().replace(/-/g, "_")}`;
+}
+
+/** The constant and `test.use` line for one saved login. Usernames and passwords come from env. */
+function loginSetup(name: string, recipe: LoginRecipe, ctx: Ctx): { declare: string | null; use: string } {
+  const prefix = envPrefix(name);
+  if (recipe.kind !== "credentials") {
+    const env = `${prefix}_STORAGE_STATE`;
+    ctx.secrets.set(env, name);
+    ctx.notes.add(`"${name}" is a stored session in Witness: save one with \`npx playwright codegen --save-storage=${personaSlug(name)}.json\` and set ${env} to its path.`);
+    return { declare: null, use: `test.use({ storageState: process.env.${env} });` };
+  }
+  ctx.helpers.add("signIn");
+  ctx.helpers.add("field");
+  ctx.secrets.set(`${prefix}_USERNAME`, name);
+  ctx.secrets.set(`${prefix}_PASSWORD`, name);
+  const constant = `LOGIN_${prefix.slice("WITNESS_".length)}`;
+  const fields = [
+    `loginUrl: ${str(recipe.loginUrl)},`,
+    `username: process.env.${prefix}_USERNAME ?? "",`,
+    `password: process.env.${prefix}_PASSWORD ?? "",`,
+    ...(["usernameSelector", "passwordSelector", "submitSelector", "successSelector"] as const)
+      .filter((key) => recipe[key]?.trim())
+      .map((key) => `${key}: ${str(recipe[key]!.trim())},`),
+  ];
+  return {
+    declare: [`const ${constant}: Login = {`, ...indent(fields), `};`].join("\n"),
+    use: `test.use({ storageState: async ({ browser }, use) => use(await session(browser, ${constant})) });`,
+  };
+}
+
 export function playwrightSpec(input: PlaywrightExportInput): string {
   const ctx: Ctx = { helpers: new Set(), secrets: new Map(), files: new Set(), notes: new Set(), responses: false };
   // Playwright refuses two tests with the same title in one file.
   const used = new Map<string, number>();
-  const blocks = input.cases.map((entry) => {
+  const groups = new Map<string, { name: string; recipe: LoginRecipe | null; tests: string[] }>();
+  for (const entry of input.cases) {
     const count = (used.get(entry.title) ?? 0) + 1;
     used.set(entry.title, count);
     const title = count === 1 ? entry.title : `${entry.title} (${count})`;
-    return caseBlock({ ...entry, title }, ctx).join("\n");
-  });
+    const setup = entry.spec.setup;
+    const login = shouldUseSavedLogin(setup) ? resolveLoginPersona(input.logins ?? { personas: [] }, setup) : null;
+    const unresolvedLogin =
+      shouldUseSavedLogin(setup) && !login ? setup?.persona?.trim() || "the saved login" : undefined;
+    const key = login ? personaSlug(login.name) : "";
+    const group = groups.get(key) ?? { name: login?.name ?? "", recipe: login?.recipe ?? null, tests: [] };
+    group.tests.push(caseBlock({ ...entry, title, unresolvedLogin }, ctx).join("\n"));
+    groups.set(key, group);
+  }
+  const declarations: string[] = [];
+  const blocks: string[] = [];
+  for (const group of groups.values()) {
+    if (!group.recipe) {
+      blocks.push(...group.tests);
+      continue;
+    }
+    const setup = loginSetup(group.name, group.recipe, ctx);
+    if (setup.declare) declarations.push(setup.declare);
+    const inner = [setup.use, "", group.tests.join("\n\n")].join("\n").split("\n");
+    blocks.push([`test.describe(${str(`Signed in as ${group.name}`)}, () => {`, ...indent(inner), `});`].join("\n"));
+  }
   const header = [`// Exported from Witness: ${input.product}`, `// Run: npx playwright test <this file>   (set BASE_URL to test another environment)`];
   if (ctx.secrets.size > 0) {
     header.push(`// Secrets are read from the environment: ${[...ctx.secrets.keys()].join(", ")}`);
@@ -349,14 +468,23 @@ export function playwrightSpec(input: PlaywrightExportInput): string {
   if (ctx.files.size > 0) {
     header.push(`// Uploads expect these in ./files: ${[...ctx.files].join(", ")}`);
   }
-  const imports = ["test", "expect", ...(ctx.helpers.size > 0 ? ["type Locator", "type Page"] : [])];
+  for (const note of ctx.notes) {
+    header.push(`// ${note}`);
+  }
+  const imports = [
+    "test",
+    "expect",
+    ...(ctx.helpers.has("signIn") ? ["type Browser", "type BrowserContext"] : []),
+    ...(ctx.helpers.size > 0 ? ["type Locator", "type Page"] : []),
+  ];
   const helpers = Object.keys(HELPERS)
     .filter((name) => ctx.helpers.has(name))
     .map((name) => HELPERS[name]!);
   const parts = [
     header.join("\n"),
     `import { ${imports.join(", ")} } from "@playwright/test";`,
-    `test.use({ baseURL: process.env.BASE_URL ?? ${str(input.baseUrl ?? "http://localhost:3000")} });`,
+    `const BASE_URL = process.env.BASE_URL ?? ${str(input.baseUrl ?? "http://localhost:3000")};\n\ntest.use({ baseURL: BASE_URL });`,
+    ...declarations,
     ...blocks,
     ...helpers,
   ];

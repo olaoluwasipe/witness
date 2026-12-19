@@ -38,6 +38,8 @@ export const recordCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("press"), key: z.enum(RECORD_KEYS) }),
   /** Pick an option of the select the last click opened. */
   z.object({ type: z.literal("choose"), value: z.string().max(500) }),
+  /** Give the file picker the last click opened one of the product's test files (by name). */
+  z.object({ type: z.literal("upload"), name: z.string().trim().min(1).max(255) }),
   z.object({ type: z.literal("goto"), route: z.string().trim().min(1).max(2000) }),
   z.object({ type: z.literal("scroll"), dy: z.number().min(-5000).max(5000) }),
   z.object({ type: z.literal("stop") }),
@@ -65,6 +67,8 @@ export type RecordEvent =
   /** Replace the last step (typing more into the same field). */
   | { kind: "replace"; step: CasePromptActionStep }
   | { kind: "options"; target: string; options: string[] }
+  /** A click opened a file picker: choose one of the product's test files for it. */
+  | { kind: "files"; target: string; files: string[] }
   | { kind: "error"; message: string }
   | { kind: "status"; status: "starting" | "replaying" | "ready" | "ended"; url?: string; message?: string }
   /**
@@ -163,6 +167,7 @@ export function recordedStepLabel(step: CasePromptActionStep) {
     case "click":
       return `Click ${step.target}${as}`;
     case "set":
+      if (step.as === "file") return `Upload ${step.value} to ${step.target}`;
       return `Set ${step.target} to ${step.secret ? "••••" : step.value}`;
     case "choose":
       return `Choose ${step.value} in ${step.target}`;

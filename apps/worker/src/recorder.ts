@@ -1,6 +1,6 @@
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
-import type { BrowserContext, Page } from "playwright";
+import type { BrowserContext, FileChooser, Page } from "playwright";
 import { prisma } from "@witnessai/db";
 import {
   clickStep,
@@ -41,6 +41,7 @@ import { executeStep, playwrightContextFromItem, targetConfigFor } from "./spec-
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { downloadToFile, isMissingObject, listProductFiles, productFileKey } from "./s3.js";
 import { resolveTargetUrl } from "./urls.js";
 
 const EVENTS_TTL_S = 60 * 60;
@@ -124,8 +125,18 @@ type Session = {
   fromStepId: string;
 };
 
+/** Reads a file input's label (or aria-label, or test id) in the page; built at runtime (see INSPECT). */
+const FILE_INPUT_NAME = new Function(
+  "el",
+  `var label = (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute("aria-label") || "";
+   return { name: label.replace(/\\s+/g, " ").trim() || null, testId: el.getAttribute("data-testid") };`,
+) as (el: Element) => { name: string | null; testId: string | null };
+
 class Recording {
   private lastStep: CasePromptActionStep | undefined;
+  /** The file picker the last click opened, waiting for a test file. */
+  private chooser: FileChooser | null = null;
+  private upload: { target: string } | null = null;
   private focused: { element: RecordedElement; target: string } | null = null;
   private openSelect: { target: string } | null = null;
   private lastUrl = "";
@@ -135,7 +146,41 @@ class Recording {
     private readonly baseUrl: string,
     private readonly preference: string[],
     private readonly emit: (event: RecordEvent) => Promise<void>,
-  ) {}
+    private readonly targetId: string,
+  ) {
+    page.on("filechooser", (chooser) => {
+      this.chooser = chooser;
+    });
+  }
+
+  /**
+   * A click opened a file picker. Name the step after the file input when it has a label that
+   * finds it, else after what was clicked (runs click it and use the picker), and offer the
+   * product's test files.
+   */
+  private async offerFiles(clicked: string | null) {
+    const chooser = this.chooser!;
+    const input = await chooser.element().evaluate(FILE_INPUT_NAME).catch(() => ({ name: null, testId: null }));
+    let target: string | null = null;
+    for (const candidate of [input.name, input.testId]) {
+      if (!candidate) continue;
+      const found = await resolveLocator(this.page, candidate, this.preference, "fill", "file", {
+        timeoutMs: NAME_TIMEOUT_MS,
+      }).catch(() => null);
+      if (found) {
+        target = candidate;
+        break;
+      }
+    }
+    target ??= clicked;
+    if (!target) {
+      this.chooser = null;
+      await this.emit({ kind: "error", message: "That opened a file picker, but it has no label to name it by." });
+      return;
+    }
+    this.upload = { target };
+    await this.emit({ kind: "files", target, files: await listProductFiles(this.targetId) });
+  }
 
   private async inspect(arg: { x: number; y: number } | { focused: true }) {
     return (await this.page.evaluate(`(${INSPECT})(${JSON.stringify(arg)})`)) as RecordedElement | null;
@@ -239,7 +284,14 @@ class Recording {
           }
           return;
         }
+        this.chooser = null;
         await this.page.mouse.click(at.x, at.y);
+        await this.page.waitForTimeout(150);
+        if (this.chooser) {
+          this.focused = null;
+          await this.offerFiles(named.target);
+          return;
+        }
         this.focused = isTextField(element) && named.target ? { element, target: named.target } : null;
         const step = clickStep(element, named.target);
         if (step) {
@@ -289,6 +341,29 @@ class Recording {
         await found.locator.first().selectOption({ label: command.value });
         await this.record({ intent: "choose", target: this.openSelect.target, value: command.value, as: "select" });
         this.openSelect = null;
+        await this.settle();
+        return;
+      }
+      case "upload": {
+        const chooser = this.chooser;
+        if (!chooser || !this.upload) {
+          await this.emit({ kind: "error", message: "Click the upload field or button first." });
+          return;
+        }
+        const dir = await mkdtemp(join(tmpdir(), "witness-upload-"));
+        try {
+          const { key, name } = productFileKey(this.targetId, command.name);
+          const dest = join(dir, name);
+          await downloadToFile(key, dest).catch((error) => {
+            throw isMissingObject(error) ? new Error(`No test file "${command.name}" on this product`) : error;
+          });
+          await chooser.setFiles(dest);
+          await this.record({ intent: "set", target: this.upload.target, value: name, as: "file" });
+        } finally {
+          await rm(dir, { recursive: true, force: true });
+        }
+        this.chooser = null;
+        this.upload = null;
         await this.settle();
         return;
       }
@@ -419,7 +494,7 @@ async function runRecording(sessionId: string) {
       );
     }
 
-    const recording = new Recording(page, target.baseUrl, preference, emit);
+    const recording = new Recording(page, target.baseUrl, preference, emit, target.id);
     if (session.caseId) {
       await replaySavedSteps(page, target, session.caseId, session.fromStepId || null, emit);
       recording.noteReplayed();

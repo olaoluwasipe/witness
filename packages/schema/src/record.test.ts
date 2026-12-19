@@ -53,6 +53,9 @@ describe("recording", () => {
       { kind: "step", step: { intent: "click", target: "Go" } },
     ]);
     expect(steps.map(recordedStepLabel)).toEqual(["Set Email to ab", "Click Go"]);
+    expect(recordedStepLabel({ intent: "set", target: "Attach receipt", value: "invoice.pdf", as: "file" })).toBe(
+      "Upload invoice.pdf to Attach receipt",
+    );
   });
 
   it("accepts only known commands", () => {
