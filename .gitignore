@@ -12,3 +12,4 @@ test-results
 /packages/db/generated
 .DS_Store
 *.log
+case-english-backup-*.json

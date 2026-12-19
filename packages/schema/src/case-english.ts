@@ -6,6 +6,7 @@ import {
   type CasePromptStep,
 } from "./case-prompt";
 import {
+  CASE_SEVERITIES,
   parseGuardPhrase,
   parseCheckPhrase,
   splitGuardPrefix,
@@ -53,7 +54,7 @@ export function parseStructuredEnglish(text: string): CasePrompt {
     throw new Error("Paste an English test case");
   }
 
-  const { title, where, when, stepLines, expectLines, impliedRoute } = extractSections(source);
+  const { title, where, when, whenLabels, stepLines, expectLines, impliedRoute } = extractSections(source);
   if (!title) {
     throw new Error("Structured English needs a Case title");
   }
@@ -84,7 +85,7 @@ export function parseStructuredEnglish(text: string): CasePrompt {
     findPromptNavigateRoute(steps) ||
     "/";
 
-  const whenFields = parseWhen(when);
+  const whenFields = mergeWhen(parseWhen(when), whenLabels);
   const expects = parseEnglishExpects([...expectLines, ...expectsFromSteps]);
 
   return casePromptSchema.parse({
@@ -105,9 +106,10 @@ function extractSections(text: string) {
   let where = "";
   let when = "";
   let impliedRoute = "";
-  let mode: "none" | "steps" | "expects" = "none";
+  let mode: "none" | "when" | "steps" | "expects" = "none";
   const stepLines: string[] = [];
   const expectLines: string[] = [];
+  const whenLabels: WhenLabels = { fixtures: [] };
 
   for (const raw of lines) {
     const trimmed = raw.trim();
@@ -141,6 +143,20 @@ function extractSections(text: string) {
       when = whenMatch[1].trim();
       mode = "none";
       continue;
+    }
+
+    if (/^(?:when|setup):\s*$/i.test(trimmed)) {
+      mode = "when";
+      continue;
+    }
+
+    // `Persona: owner`, `Fixture: contact: Jane`, … under a When: header or on their own line.
+    if (mode === "when" || mode === "none") {
+      const label = stripListPrefix(trimmed).match(WHEN_LABEL);
+      if (label?.[1] && label[2] !== undefined) {
+        readWhenLabel(whenLabels, label[1], label[2]);
+        continue;
+      }
     }
 
     const whatInline = trimmed.match(/^(?:what|steps):\s+(.+)$/i);
@@ -184,7 +200,69 @@ function extractSections(text: string) {
     }
   }
 
-  return { title, where, when, stepLines, expectLines, impliedRoute };
+  return { title, where, when, whenLabels, stepLines, expectLines, impliedRoute };
+}
+
+const WHEN_LABEL =
+  /^(persona|role|timing|fixtures?|severity|category|folder|viewport|device|saved login|use saved login)\s*:\s*(.*)$/i;
+
+type WhenLabels = Omit<Partial<CasePrompt["when"]>, "fixtures"> & {
+  fixtures: CasePrompt["when"]["fixtures"];
+};
+
+function readWhenLabel(labels: WhenLabels, rawKey: string, rawValue: string) {
+  const key = rawKey.toLowerCase();
+  const value = rawValue.trim();
+  if (key === "fixture") {
+    if (value) {
+      labels.fixtures.push(parseFixture(value));
+    }
+    return;
+  }
+  if (key === "fixtures") {
+    labels.fixtures.push(...splitComma(value).map(parseFixture));
+    return;
+  }
+  if (!value) {
+    return;
+  }
+  if (key === "persona" || key === "role") {
+    labels.persona = value;
+  } else if (key === "timing") {
+    labels.timing = value;
+  } else if (key === "category") {
+    labels.category = value;
+  } else if (key === "folder") {
+    labels.folder = value;
+  } else if (key === "viewport" || key === "device") {
+    labels.viewport = value;
+  } else if (key === "severity") {
+    const severity = CASE_SEVERITIES.find((item) => item === value.toLowerCase());
+    if (!severity) {
+      throw new Error(`Severity must be ${CASE_SEVERITIES.join(", ")} (got "${value}")`);
+    }
+    labels.severity = severity;
+  } else {
+    if (/^(on|yes|true)$/i.test(value)) {
+      labels.useSavedLogin = true;
+    } else if (/^(off|no|false)$/i.test(value)) {
+      labels.useSavedLogin = false;
+    } else {
+      throw new Error(`Saved login must be on or off (got "${value}")`);
+    }
+  }
+}
+
+/** Labeled lines win over the same field in a one-line `When: persona; timing; fixtures`. */
+function mergeWhen(inline: CasePrompt["when"], labels: WhenLabels): CasePrompt["when"] {
+  const { fixtures, ...fields } = labels;
+  const merged: CasePrompt["when"] = { ...inline, fixtures: [...inline.fixtures, ...fixtures] };
+  for (const [key, value] of Object.entries(fields)) {
+    if (value !== undefined) {
+      (merged as Record<string, unknown>)[key] = value;
+    }
+  }
+  return merged;
 }
 
 function findPromptNavigateRoute(
@@ -537,7 +615,8 @@ function stripExpectPrefix(line: string) {
   return line
     .replace(/^(?:status text|page|row or page|row)\s+/i, "")
     .replace(/^(?:reads?|shows?|sees?|displays?)\s+/i, "")
-    .replace(/^["']|["']$/g, "")
+    // Unwrap one quoted phrase; leave `"A" and "B"` intact for the quoted-phrase match.
+    .replace(/^"([^"]*)"$|^'([^']*)'$/, "$1$2")
     .trim();
 }
 

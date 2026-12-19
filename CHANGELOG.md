@@ -4,6 +4,10 @@ All notable changes to WitnessAI are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- **Parser tests and CI** — Vitest covers the English, CSV, guard, compile, and secret helpers in `packages/schema` (`pnpm test`). GitHub Actions runs a frozen install, `pnpm typecheck` (schema, web, worker), and `pnpm test` on pushes to `main` and on pull requests.
+
 ### Changed
 
 - **Live browser stream** — the workbench streams frames over one Server-Sent Events connection (`/api/runs/:id/frames`) instead of fetching a JPEG every 120 ms, each with its own access check.
@@ -26,6 +30,9 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- **English round trip** — English generated from a case writes When as labeled lines (Persona, Timing, Fixture, Severity, Category, Folder, Viewport, Saved login) and the parser reads them, so **Turn into steps** on generated English no longer turns severity, category, and folder into fixtures or drops Use saved login. `pnpm --filter worker rewrite-english --apply` rewrites generated English on existing cases (backup first; pasted English untouched).
+- **Otherwise steps** — a step after an inline `Otherwise …` no longer fails the case with "uses Otherwise but no previous If step" (pasted English and CSV).
+- **Quoted expects** — `Reads "Saved" and "Done"` expects both phrases instead of the text ` and `.
 - **Private artifacts** — run screenshots, videos, and traces are no longer publicly readable. The MinIO bucket is private and the run API returns signed URLs that stay the same for an hour (so the video does not reload on each poll) and are valid for at least an hour.
 - **Auth cost per request** — requests no longer call Clerk's user API or rewrite the user row each time; the stored profile refreshes once a day. API tokens record `lastUsedAt` at most every 5 minutes.
 - **Stuck runs** — a run left `running` by a crashed worker, or `queued` with its job gone from Redis, becomes `error` with a note to run it again (worker sweep every minute, after a 2-minute grace). A redelivered job closes out its run instead of leaving it running. Run results (steps, artifacts, status) save in one transaction.

@@ -8,6 +8,8 @@
     "dev:worker": "pnpm --filter worker dev",
     "db:generate": "pnpm --filter db generate",
     "db:migrate": "pnpm --filter db migrate",
-    "db:push": "pnpm --filter db push"
+    "db:push": "pnpm --filter db push",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test"
   }
 }

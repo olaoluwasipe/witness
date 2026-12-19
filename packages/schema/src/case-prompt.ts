@@ -173,20 +173,20 @@ export function specToPrompt(spec: CaseSpec): CasePrompt {
 }
 
 export function promptToSourceEnglish(prompt: CasePrompt): string {
-  const fixtures = prompt.when.fixtures
-    .map((fixture) => `${fixture.kind} ${fixture.label}`)
-    .join(", ");
+  // One labeled line per field, so parseStructuredEnglish reads every When field back as it was.
   const when = [
-    prompt.when.persona,
-    prompt.when.timing,
-    fixtures || null,
-    prompt.when.severity,
-    prompt.when.category,
-    prompt.when.folder,
-    prompt.when.viewport,
+    prompt.when.persona ? `Persona: ${prompt.when.persona}` : null,
+    prompt.when.timing ? `Timing: ${prompt.when.timing}` : null,
+    ...prompt.when.fixtures.map((fixture) => `Fixture: ${fixture.kind}: ${fixture.label}`),
+    prompt.when.severity ? `Severity: ${prompt.when.severity}` : null,
+    prompt.when.category ? `Category: ${prompt.when.category}` : null,
+    prompt.when.folder ? `Folder: ${prompt.when.folder}` : null,
+    prompt.when.viewport ? `Viewport: ${prompt.when.viewport}` : null,
+    prompt.when.useSavedLogin === undefined ? null : `Saved login: ${prompt.when.useSavedLogin ? "on" : "off"}`,
   ]
     .filter(Boolean)
-    .join("; ");
+    .map((line) => `  ${line}`)
+    .join("\n");
   const steps = formatEnglishSteps(prompt.what.steps, "  ");
   const expects = prompt.what.expects
     .map((expect) => {
@@ -212,7 +212,7 @@ export function promptToSourceEnglish(prompt: CasePrompt): string {
   return [
     `Case: ${prompt.what.title}`,
     `Where: ${prompt.where.route}`,
-    when ? `When: ${when}` : null,
+    when ? `When:\n${when}` : null,
     "What:",
     steps,
     expects ? `Expect:\n${expects}` : null,

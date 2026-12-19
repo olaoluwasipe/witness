@@ -43,7 +43,7 @@ CSV suffix still works for a single guarded action: `click Accept cookies if Acc
 
 ## Checks
 
-`pnpm --filter @witnessai/schema typecheck`, `pnpm --filter web exec tsc --noEmit`, `pnpm --filter worker exec tsc --noEmit`.
+`pnpm typecheck`, `pnpm test` (see `packages/schema/src/case-english.test.ts`).
 
 ## Known gaps
 

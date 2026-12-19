@@ -9,15 +9,16 @@ Activate after a **complete, tested** unit of work. Do not commit half-finished 
 
 ## Workflow
 
-1. Run the narrowest check that covers the change. Prefer package typecheck until a test runner exists:
+1. Run the narrowest check that covers the change. Typecheck the packages you touched; when you change `packages/schema` parsing, also run its tests and add a case for the behavior:
 
 ```bash
 pnpm --filter @witnessai/schema typecheck
-pnpm --filter web exec tsc --noEmit
-pnpm --filter worker exec tsc --noEmit
+pnpm --filter @witnessai/schema test
+pnpm --filter web typecheck
+pnpm --filter worker typecheck
 ```
 
-Run only the packages you touched. Skip only when the slice is docs/config with no typecheckable behavior, and say so in the commit body.
+CI runs `pnpm typecheck` and `pnpm test` on every pull request. Run only the packages you touched. Skip only when the slice is docs/config with no typecheckable behavior, and say so in the commit body.
 
 2. Collect git context in parallel: `git status`, `git diff`, `git log -8 --oneline`.
 3. Stage only the files for this slice. Never add `.env`, `.env.local`, credentials, or secrets.

@@ -59,6 +59,15 @@ Artifacts land in a private MinIO bucket (console `http://localhost:9032`, user 
 | `WITNESS_RUN_PACE` | `auto` (default): suite runs go fast, workbench runs are slowed so the video is watchable. `watch` or `fast` forces one pace. |
 | `AI_PROVIDER` / `AI_BASE_URL` / `AI_API_KEY` | Unused until CaseSpec parsing |
 
+## Checks
+
+```bash
+pnpm typecheck   # schema, web, worker
+pnpm test        # schema parser tests (Vitest)
+```
+
+CI (`.github/workflows/ci.yml`) runs both on every pull request and push to `main`.
+
 ## Suite runs (CI / local hook)
 
 After Pest/Jest, and once the app under test is reachable, post cases and poll. With `DEV_AUTH_BYPASS=1` you can omit the Bearer token. With Clerk on, create a token on Members.

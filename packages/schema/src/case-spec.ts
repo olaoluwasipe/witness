@@ -206,6 +206,12 @@ export function isOpenConditional(line: string): boolean {
   if (!/^(if|unless|otherwise|else|or else)\b/i.test(cleaned)) {
     return false;
   }
+  // "Otherwise click X" already has its action. Checked here because splitGuardPrefix needs the
+  // previous If to parse it, and this question ("does the action come on the next line?") doesn't.
+  const otherwise = cleaned.match(/^(?:otherwise|else|or else)\s*,?\s*(.*)$/i);
+  if (otherwise) {
+    return !otherwise[1]?.trim();
+  }
   const split = splitGuardPrefix(cleaned);
   return /^(if|unless|otherwise|else|or else)\b/i.test(split.body);
 }
