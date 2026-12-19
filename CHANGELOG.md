@@ -6,6 +6,11 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **Fast CI runs** — suite runs skip the slow motion, per-step hold, smooth scroll, and painted cursor that make workbench videos watchable; `WITNESS_RUN_PACE=watch|fast` forces one pace. Ten 5-step Hello cases went from 99.5 s to 5.9 s.
+- **Reused Chromium** — the worker keeps Chromium open between runs (one fresh browser context per run, recycled every 100 runs). A warm workbench Hello run went from 7.4 s to 6.4 s.
+- **Bulk enqueue** — Run all and suite runs create their runs in one insert and enqueue them in one Redis call on a shared connection, instead of a new connection per case.
+- **Run storage** — new runs keep `trace.json` only in S3, not also in `Run.trace`; indexes on runs by case, product, and status, and cases by workspace.
+
 - **Step fields** — each What step only shows the inputs that intent uses. Assert is **text on page**, **field equals**, or **element exists** (so `placeholder` locates with `getByPlaceholder`). Wait is **timeout** or **until visible**.
 
 - **Test cases header** — Add case, Upload CSV, Sample, and Delete all sit in an **Actions** menu instead of a row of links.

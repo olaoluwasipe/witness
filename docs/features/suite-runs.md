@@ -31,6 +31,8 @@ curl -sS -X POST "http://localhost:3201/api/targets/PRODUCT_ID/suite-runs?baseUr
 
 Multipart: `-F csv=@witness-cases.csv -F baseUrl=http://localhost:8000`. JSON: `{ "csv": "...", "baseUrl": "..." }` or `{ "cases": [{ "externalId": "login-owner" }] }`.
 
+Suite runs use the **fast** pace: no slow motion, no hold after each step, no smooth scrolling, and no painted cursor (Playwright still waits for each element). Runs started from the workbench keep the slower **watch** pace so the video is easy to follow. `WITNESS_RUN_PACE=watch` or `fast` on the worker forces one pace for every run. On the Hello fixture a 5-step case went from about 9.8 s to 0.5 s.
+
 Local extra workers: `WITNESS_WORKER_CONCURRENCY=2` or another `pnpm --filter worker start`. Same persona on the same product still runs one at a time (Redis lock).
 
 GitHub-hosted runners cannot hit `localhost`. Deploy a preview (or use a self-hosted runner) so the worker can reach the app.

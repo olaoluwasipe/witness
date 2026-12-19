@@ -154,6 +154,7 @@ model Case {
 
   @@unique([targetId, externalId])
   @@index([targetId])
+  @@index([workspaceId])
 }
 
 model Run {
@@ -170,6 +171,7 @@ model Run {
   consoleErrors    Json?
   networkFailures  Json?
   specSnapshot     Json?
+  /// Legacy copy of trace.json. New runs keep the trace only in S3 (Artifact kind trace_json).
   trace            Json?
   baseUrlOverride  String?
   startedAt        DateTime?
@@ -180,6 +182,9 @@ model Run {
   artifacts        Artifact[]
 
   @@index([suiteRunId])
+  @@index([caseId, createdAt(sort: Desc)])
+  @@index([targetId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
 }
 
 model Step {

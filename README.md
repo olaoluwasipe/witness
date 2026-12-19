@@ -56,6 +56,7 @@ Artifacts land in a private MinIO bucket (console `http://localhost:9032`, user 
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `MAIL_FROM` | SMTP |
 | `DATA_ENCRYPTION_KEY` | Optional 32-byte hex; encrypts Login passwords and secret step values at rest. Web and worker must match. |
 | `WITNESS_WORKER_CONCURRENCY` | Playwright jobs per worker process (default `1`). Extra `pnpm --filter worker start` processes share the same Redis queue. |
+| `WITNESS_RUN_PACE` | `auto` (default): suite runs go fast, workbench runs are slowed so the video is watchable. `watch` or `fast` forces one pace. |
 | `AI_PROVIDER` / `AI_BASE_URL` / `AI_API_KEY` | Unused until CaseSpec parsing |
 
 ## Suite runs (CI / local hook)

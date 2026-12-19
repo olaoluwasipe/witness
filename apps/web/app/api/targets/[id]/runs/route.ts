@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@witnessai/db";
 import { z, ZodError } from "zod";
-import { enqueueSpecRun } from "@/lib/queue";
+import { enqueueSpecRuns } from "@/lib/queue";
 import { requireTarget } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
 
@@ -29,19 +29,21 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const order = new Map(uniqueIds.map((caseId, index) => [caseId, index]));
     const ordered = [...cases].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
 
-    const runs: Array<{ id: string; caseId: string; status: string }> = [];
-    for (const testCase of ordered) {
-      const run = await prisma.run.create({
-        data: {
-          status: "queued",
-          caseId: testCase.id,
-          targetId,
-          specSnapshot: testCase.spec ?? undefined,
-        },
-      });
-      await enqueueSpecRun(run.id);
-      runs.push({ id: run.id, caseId: testCase.id, status: run.status });
-    }
+    const created = await prisma.run.createManyAndReturn({
+      data: ordered.map((testCase) => ({
+        status: "queued",
+        caseId: testCase.id,
+        targetId,
+        specSnapshot: testCase.spec ?? undefined,
+      })),
+      select: { id: true, caseId: true, status: true },
+    });
+    const runByCase = new Map(created.map((run) => [run.caseId, run]));
+    const runs = ordered.flatMap((testCase) => {
+      const run = runByCase.get(testCase.id);
+      return run ? [{ id: run.id, caseId: testCase.id, status: run.status }] : [];
+    });
+    await enqueueSpecRuns(runs.map((run) => run.id));
 
     return NextResponse.json({ runs });
   } catch (error) {

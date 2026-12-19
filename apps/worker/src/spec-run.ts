@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, devices, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright";
+import { devices, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright";
 import { prisma } from "@witnessai/db";
 import type { Prisma } from "@witnessai/db";
 import {
@@ -44,9 +44,9 @@ import { downloadToFile, isMissingObject, productFileKey, uploadFile, uploadJson
 import { resolveTargetUrl } from "./urls.js";
 import { syncSuiteRunStatus } from "./suite-run.js";
 import { ORPHANED_RUN_NOTE } from "./reaper.js";
+import { runPace, type RunPace } from "./pace.js";
+import { leaseBrowser, type BrowserLease } from "./browser-pool.js";
 
-const STEP_DWELL_MS = 1_100;
-const ACTION_SETTLE_MS = 350;
 const GUARD_TIMEOUT_MS = 800;
 const SECRET_MASK = "••••";
 
@@ -80,6 +80,7 @@ type TargetConfig = {
   waitStrategy: string;
   loginRecipe: unknown;
   showCursor: boolean;
+  pace: RunPace;
 };
 
 type ConsoleError = NonNullable<Trace["console"]>[number];
@@ -110,6 +111,8 @@ export async function runSpec(runId: string) {
   }
 
   const { spec, sealedSpec, target } = loadSpecAndTarget(record);
+  target.pace = runPace({ suiteRunId: record.suiteRunId, showCursor: target.showCursor });
+  target.showCursor = target.showCursor && target.pace.allowCursor;
   const claimed = await prisma.run.updateMany({
     where: { id: runId, status: "queued" },
     data: { status: "running", startedAt, specSnapshot: sealedSpec },
@@ -142,7 +145,7 @@ export async function runSpec(runId: string) {
   const capturedResponses: NetworkFailure[] = [];
   const actions: TraceAction[] = [];
 
-  let browser: Browser | undefined;
+  let browserLease: BrowserLease | undefined;
   let context: BrowserContext | undefined;
   let page: Page | undefined;
   let closed = false;
@@ -160,8 +163,9 @@ export async function runSpec(runId: string) {
     }
     await stopScreencast().catch(() => undefined);
     await page?.close().catch(() => undefined);
+    // Closing the context finishes the video file; the Chromium process stays for the next run.
     await context?.close().catch(() => undefined);
-    await browser?.close().catch(() => undefined);
+    await browserLease?.release().catch(() => undefined);
   };
 
   try {
@@ -187,14 +191,8 @@ export async function runSpec(runId: string) {
     const viewportItem = resolveRunViewport(target.viewportCatalog, spec.setup?.viewport);
     target.viewport = cssViewport(viewportItem);
 
-    browser = await chromium.launch({
-      headless: true,
-      slowMo: target.showCursor ? 40 : 180,
-      ...(process.env.PLAYWRIGHT_CHROME_CHANNEL
-        ? { channel: process.env.PLAYWRIGHT_CHROME_CHANNEL }
-        : {}),
-    });
-    context = await browser.newContext({
+    browserLease = await leaseBrowser(target.pace.slowMoMs);
+    context = await browserLease.browser.newContext({
       ...playwrightContextFromItem(viewportItem),
       timezoneId: target.timezone,
       recordVideo: { dir: videoDir, size: target.viewport },
@@ -389,7 +387,7 @@ export async function runSpec(runId: string) {
           } else if (signedInWithCredentials && recipe && target.id && step.intent === "navigate") {
             await persistStorageState(sessionContext, recipe, target.id, personaName).catch(() => undefined);
           }
-          await pause(STEP_DWELL_MS);
+          await pause(target.pace.stepDwellMs);
           const screenshot = await captureScreenshot(sessionPage, workDir, runId, index);
           actions.push(
             makeAction({
@@ -441,7 +439,7 @@ export async function runSpec(runId: string) {
         const started = Date.now();
         try {
           const result = await executeExpect(page, expect, target, consoleErrors, capturedResponses);
-          await pause(STEP_DWELL_MS);
+          await pause(target.pace.stepDwellMs);
           const screenshot = await captureScreenshot(page, workDir, runId, index);
           actions.push(
             makeAction({
@@ -514,7 +512,6 @@ export async function runSpec(runId: string) {
     await persistOutcome({
       runId,
       actions,
-      trace,
       traceKey,
       videoKey,
       status: stopped ? "cancelled" : failed ? "failed" : "passed",
@@ -616,6 +613,7 @@ function loadSpecAndTarget(record: {
       waitStrategy: row?.waitStrategy ?? "load",
       loginRecipe: row?.loginRecipe ?? {},
       showCursor: row?.showCursor ?? false,
+      pace: runPace({ suiteRunId: null, showCursor: row?.showCursor ?? false }),
     },
   };
 }
@@ -697,7 +695,7 @@ async function executeStep(
         "click",
         locateKind(step),
       );
-      await showInView(found.locator);
+      await showInView(found.locator, target.pace);
       await clickLocator(page, found.locator, target.showCursor);
       return {
         type: "click",
@@ -714,7 +712,7 @@ async function executeStep(
         "fill",
         locateKind(step),
       );
-      await showInView(found.locator);
+      await showInView(found.locator, target.pace);
       if (step.as === "file") {
         const dest = await downloadProductFile(
           target.id,
@@ -745,7 +743,7 @@ async function executeStep(
         "fill",
         locateKind(step),
       );
-      await showInView(found.locator);
+      await showInView(found.locator, target.pace);
       await chooseValue(page, found.locator, required(step.value, "choose needs a value"), target.showCursor);
       return {
         type: "select",
@@ -763,7 +761,7 @@ async function executeStep(
           "click",
           locateKind(step),
         );
-        await showInView(found.locator);
+        await showInView(found.locator, target.pace);
         await clickLocator(page, found.locator, target.showCursor);
         return {
           type: "click",
@@ -774,7 +772,7 @@ async function executeStep(
       }
       const submit = page.locator('button[type="submit"], input[type="submit"]').first();
       if (await submit.isVisible().catch(() => false)) {
-        await showInView(submit);
+        await showInView(submit, target.pace);
         await clickLocator(page, submit, target.showCursor);
         return {
           type: "click",
@@ -816,7 +814,7 @@ async function executeStep(
           "any",
           locateKind(step),
         );
-        await showInView(found.locator);
+        await showInView(found.locator, target.pace);
         const inputValue = await found.locator.inputValue().catch(() => null);
         const text = (await found.locator.innerText().catch(() => "")).trim();
         if (inputValue !== step.value && !text.includes(step.value)) {
@@ -840,7 +838,7 @@ async function executeStep(
           locateKind(step),
         );
         await found.locator.waitFor({ state: "visible" });
-        await showInView(found.locator);
+        await showInView(found.locator, target.pace);
         return {
           type: "assert",
           selector: found.selector,
@@ -902,13 +900,13 @@ async function assertCheck(
       const needle = collapseSpace(text);
       const locator = page.getByText(needle, { exact: false }).first();
       await locator.waitFor({ state: "visible", ...(timeoutMs ? { timeout: timeoutMs } : {}) });
-      await showInView(locator);
+      await showInView(locator, target.pace);
     }
     return;
   }
   if (check.kind === "field_or_text") {
     const found = await resolveLocator(page, check.target, target.selectorPreference, "any", "textbox");
-    await showInView(found.locator);
+    await showInView(found.locator, target.pace);
     const inputValue = await found.locator.inputValue().catch(() => null);
     const text = (await found.locator.innerText().catch(() => "")).trim();
     if (inputValue !== check.value && !text.includes(check.value)) {
@@ -1039,16 +1037,24 @@ async function chooseValue(page: Page, locator: Locator, value: string, showCurs
   await clickLocator(page, page.getByText(value, { exact: false }).first(), showCursor);
 }
 
-async function showInView(locator: Locator) {
+async function showInView(locator: Locator, pace: RunPace) {
+  if (!pace.smoothScroll) {
+    // Playwright scrolls actionable elements itself; only asserts need this, and instantly.
+    await locator.scrollIntoViewIfNeeded().catch(() => undefined);
+    return;
+  }
   await locator.evaluate((element) => {
     element.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
   }).catch(async () => {
     await locator.scrollIntoViewIfNeeded();
   });
-  await pause(ACTION_SETTLE_MS);
+  await pause(pace.settleMs);
 }
 
 async function pause(ms: number) {
+  if (ms <= 0) {
+    return;
+  }
   await new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
@@ -1121,7 +1127,6 @@ function actionTypeFor(intent: CaseSpecActionStep["intent"] | "branch"): TraceAc
 async function persistOutcome(input: {
   runId: string;
   actions: TraceAction[];
-  trace: Trace;
   traceKey: string;
   videoKey: string | null;
   status: "passed" | "failed" | "cancelled";
@@ -1174,7 +1179,6 @@ async function persistOutcome(input: {
         finishedAt: input.finishedAt,
         failingStepIndex: input.failingStepIndex,
         problemNote: input.problemNote,
-        trace: input.trace,
         consoleErrors: input.consoleErrors,
         networkFailures: input.networkFailures,
       },

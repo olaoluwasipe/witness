@@ -5,6 +5,7 @@ import { prisma } from "@witnessai/db";
 import { RUNS_QUEUE, type RunJobData } from "@witnessai/schema";
 import { runSpec } from "./spec-run.js";
 import { startReaper } from "./reaper.js";
+import { closeAllBrowsers } from "./browser-pool.js";
 
 function workerConcurrency() {
   const parsed = Number.parseInt(process.env.WITNESS_WORKER_CONCURRENCY ?? "1", 10);
@@ -43,6 +44,7 @@ async function shutdown() {
   stopReaper();
   await worker.close();
   await sweepQueue.close();
+  await closeAllBrowsers();
   await connection.quit();
   await prisma.$disconnect();
   process.exit(0);
