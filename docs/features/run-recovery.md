@@ -7,6 +7,7 @@ A run never stays `running` or `queued` forever. If a worker crashes or is kille
 - Each worker sweeps once a minute. A `running` run older than 2 minutes whose BullMQ job is no longer active, or a `queued` run older than 2 minutes with no waiting job, is marked `error`.
 - If BullMQ redelivers a job whose run is already `running` (its first worker stopped renewing the lock), the worker closes the run out rather than replaying steps against the target.
 - Steps, artifacts, and the final status save in one transaction.
+- A run renews its saved-login lock every 20 s with a 60 s expiry, so a crashed run's login frees itself within a minute.
 
 ## Who uses it
 
@@ -22,5 +23,4 @@ Package typecheck (`schema`, `web`, `worker`).
 
 ## Known gaps
 
-- The crashed run's persona lock is not released; same-persona runs on that product wait up to its 20-minute TTL.
 - Runs are not retried automatically.

@@ -7,9 +7,13 @@ All notable changes to WitnessAI are documented here.
 ### Added
 
 - **Parser tests and CI** — Vitest covers the English, CSV, guard, compile, and secret helpers in `packages/schema` (`pnpm test`). GitHub Actions runs a frozen install, `pnpm typecheck` (schema, web, worker), and `pnpm test` on pushes to `main` and on pull requests.
+- **API access check** — `pnpm test` fails when an exported handler under `app/api` calls none of the `require*()` access helpers, unless `apps/web/scripts/check-api-auth.mjs` lists it as public with a reason (today only the invite preview). The middleware leaves `/api` to the handlers, so a forgotten check would otherwise be open to anyone.
 
 ### Changed
 
+- **Language model calls time out** — after `AI_TIMEOUT_MS` (default 30 s). A timeout, network error, 429, or 5xx (including HTML gateway pages) answers 503 "try again" instead of hanging a paste or CI suite run, or failing with a JSON syntax error.
+- **Saved-login locks renew** — a run holds its login with a 60 s lock renewed every 20 s, so a crashed worker frees that login within a minute instead of 20.
+- **README** — describes the current product (workbench, suite runs, paste a case, `AI_*` settings) instead of the week-1 hello run.
 - **Live browser stream** — the workbench streams frames over one Server-Sent Events connection (`/api/runs/:id/frames`) instead of fetching a JPEG every 120 ms, each with its own access check.
 - **Explorer refresh** — starting or finishing a run refreshes only that case's runs (`/api/targets/:id/case-runs`, about 0.6 KB) instead of reloading every case (289 KB on a 137-case product). The product load no longer sends each case's compiled spec (289 KB → 190 KB).
 - **Busy saved login** — a run whose login is in use by another run stays `queued` and is retried every 1.5 s, instead of holding a worker slot while it waits; other cases run in that slot.
@@ -27,6 +31,10 @@ All notable changes to WitnessAI are documented here.
 - **Target kind** — **as** is a searchable combobox (inputs, headings, landmarks, parent/child relatives), not a short dropdown.
 - **Run errors** — failures live only in the Errors drawer, not above the browser frame.
 - **Run log** — If checks show as `if` with yes/no; skipped navigates use the route you set; sidebar verbs match the form (`navigate`, `set`, `choose`).
+
+### Removed
+
+- `POST /api/runs/hello` (made a run with no case, which the worker could not run; nothing called it), `GET /api/runs/:id/frame` (replaced by the frame stream), and the worker's unused `hello-run.ts`. `/runs/hello` still redirects.
 
 ### Fixed
 

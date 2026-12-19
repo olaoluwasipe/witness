@@ -6,7 +6,8 @@
     "dev": "next dev --port 3201",
     "build": "next build",
     "start": "next start --port 3201",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/check-api-auth.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.787.0",

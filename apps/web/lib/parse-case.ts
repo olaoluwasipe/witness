@@ -3,7 +3,7 @@ import {
   tryParseStructuredEnglish,
   type CasePrompt,
 } from "@witnessai/schema";
-import { AiConfigError, completeJson, loadPrompt } from "@/lib/ai";
+import { AiConfigError, AiUnavailableError, completeJson, loadPrompt } from "@/lib/ai";
 
 export const PARSE_PROMPT_VERSION = "parse.v1";
 
@@ -38,7 +38,7 @@ export async function parseEnglishToPrompt(english: string): Promise<CasePrompt>
     }
     throw new Error("Could not turn that English into a What/When/Where case");
   } catch (error) {
-    if (error instanceof AiConfigError) {
+    if (error instanceof AiConfigError || error instanceof AiUnavailableError) {
       throw new ParseUnavailableError(error.message);
     }
     throw error;

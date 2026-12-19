@@ -2,11 +2,11 @@
 
 English cases become browser traces, videos, and tours. Cypress is an export, not the engine.
 
-Week-1 scope: a hello run. Paste-a-case, target login, and tour editing wait until this path is green.
+Write a case in English, a CSV row, or the What / When / Where form; the worker runs it in Chromium and keeps a video, screenshots, and a trace of every step. Run cases from the workbench, or post them from CI as a suite run.
 
 ## Stack
 
-Next.js control plane, Postgres, Playwright worker, MinIO, Redis/BullMQ. LLM parse/summarize is stubbed (NVIDIA OpenAI-compatible by default, Anthropic as a switch).
+Next.js control plane, Postgres, Playwright worker, MinIO, Redis/BullMQ. Structured English and CSV parse offline; free-form English goes to any OpenAI-compatible chat API (`AI_*`). Summaries and tours are not wired yet.
 
 ## Prerequisites
 
@@ -29,13 +29,13 @@ pnpm db:migrate
 pnpm dev
 ```
 
-Open [http://localhost:3201/runs/hello](http://localhost:3201/runs/hello) and click **Run hello**.
+Open [http://localhost:3201](http://localhost:3201), open the **Hello fixture** product, and click **Run case** on `hello`.
 
-That enqueues a BullMQ job. The worker loads `/fixtures/hello.html`, clicks the button, then writes:
+That enqueues a BullMQ job. The worker loads `/fixtures/hello.html`, clicks the button, and you watch it live on **Browser**. It then writes:
 
 - `trace.json` (source of truth)
-- a screenshot
-- a WebM video
+- a screenshot per step
+- a WebM video (**Video**)
 
 Artifacts land in a private MinIO bucket (console `http://localhost:9032`, user `witness` / `witnesssecret`). The run API hands the browser signed URLs; plain object URLs return 403.
 
@@ -57,7 +57,7 @@ Artifacts land in a private MinIO bucket (console `http://localhost:9032`, user 
 | `DATA_ENCRYPTION_KEY` | Optional 32-byte hex; encrypts Login passwords and secret step values at rest. Web and worker must match. |
 | `WITNESS_WORKER_CONCURRENCY` | Playwright jobs per worker process (default `1`). Extra `pnpm --filter worker start` processes share the same Redis queue. |
 | `WITNESS_RUN_PACE` | `auto` (default): suite runs go fast, workbench runs are slowed so the video is watchable. `watch` or `fast` forces one pace. |
-| `AI_PROVIDER` / `AI_BASE_URL` / `AI_API_KEY` | Unused until CaseSpec parsing |
+| `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | OpenAI-compatible chat API for free-form English (Paste a case, suite runs that send `sourceEnglish`). Optional: structured English and CSV need none. `AI_TIMEOUT_MS` caps each call (default 30000). |
 
 ## Checks
 
@@ -82,11 +82,11 @@ curl -sS -X POST "http://localhost:3201/api/targets/PRODUCT_ID/suite-runs?baseUr
 
 JSON `{ "cases": [{ "externalId": "login-owner" }] }` still works for cases already on the product. See [suite-runs](docs/features/suite-runs.md) and [api-tokens](docs/features/api-tokens.md).
 
-## Adding a real target later
+## Adding a product
 
-A Target is any web app: `baseUrl` + Playwright UI login saved as `storageState`. Wait strategy and selector preference are per target. The demo Laravel CRM is one optional target, not part of this product.
+A product (`Target` in the schema) is any web app: a base URL plus optional named logins, which the worker signs in with once and reuses as Playwright `storageState`. Add one from the products home, then add cases by pasting English, uploading CSV, or filling the form.
 
-Point the worker at a host app with `http://host.docker.internal:<port>` if the worker is in Docker. Week-1 runs the web app and worker on the host; Compose only runs Postgres, Redis, and MinIO.
+The web app and worker run on the host; Compose only runs Postgres, Redis, and MinIO. If you run the worker in Docker, point products at the host app with `http://host.docker.internal:<port>`.
 
 ## Layout
 
@@ -95,6 +95,6 @@ apps/web          Next.js control plane
 apps/worker       Playwright + BullMQ
 packages/schema   Zod: CaseSpec, Trace, Tour
 packages/db       Prisma
-packages/prompts  Versioned LLM prompts (not wired)
+packages/prompts  Versioned LLM prompts (parse.v1 wired; note.v1 and tour.v1 not yet)
 fixtures/cases    Sample English cases
 ```

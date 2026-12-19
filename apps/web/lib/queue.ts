@@ -36,11 +36,6 @@ export async function enqueueSpecRun(runId: string) {
   await enqueueSpecRuns([runId]);
 }
 
-export async function enqueueHelloRun(runId: string) {
-  const job = jobFor(runId, "hello");
-  await runsQueue().add(job.name, job.data, job.opts);
-}
-
 /** Remove a run's job if it has not started. Jobs use the run id as their job id. */
 export async function cancelQueuedRun(runId: string) {
   const job = await runsQueue().getJob(runId);

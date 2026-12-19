@@ -2,11 +2,21 @@ import { randomBytes } from "node:crypto";
 import { Redis } from "ioredis";
 import { personaLockKey, personaSlug } from "@witnessai/schema";
 
-const LOCK_TTL_MS = 20 * 60 * 1000;
+// Short TTL renewed while the run is alive: a crashed run stops renewing, and the login frees
+// itself within LOCK_TTL_MS instead of blocking that persona for the length of a long timeout.
+const LOCK_TTL_MS = 60 * 1000;
+const RENEW_EVERY_MS = 20 * 1000;
 
 const RELEASE = `
 if redis.call("get", KEYS[1]) == ARGV[1] then
   return redis.call("del", KEYS[1])
+end
+return 0
+`;
+
+const RENEW = `
+if redis.call("get", KEYS[1]) == ARGV[1] then
+  return redis.call("pexpire", KEYS[1], ARGV[2])
 end
 return 0
 `;
@@ -36,8 +46,21 @@ export async function tryAcquirePersonaLock(targetId: string, persona: string): 
   if (!acquired) {
     return null;
   }
+  const renew = setInterval(() => {
+    void redis
+      .eval(RENEW, 1, key, token, String(LOCK_TTL_MS))
+      .then((renewed) => {
+        if (renewed === 0) {
+          console.warn(`persona lock ${key} was lost while its run was still going`);
+        }
+      })
+      .catch(() => undefined);
+  }, RENEW_EVERY_MS);
+  renew.unref();
+
   return {
     async release() {
+      clearInterval(renew);
       await redis.eval(RELEASE, 1, key, token).catch(() => undefined);
     },
   };
