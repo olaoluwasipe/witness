@@ -5,6 +5,11 @@ export function rememberProduct(id: string) {
   window.localStorage.setItem(STORAGE_KEY, JSON.stringify([id, ...existing].slice(0, 30)));
 }
 
+export function forgetProduct(id: string) {
+  const remaining = readRecents().filter((item) => item !== id);
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(remaining));
+}
+
 export function readRecents(): string[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);

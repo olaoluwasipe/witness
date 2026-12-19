@@ -11,6 +11,7 @@ import { revealPromptSecrets, revealSpecSecrets, sealLoginCatalog } from "@witne
 import { z, ZodError } from "zod";
 import { AccessError, capabilities, requireTarget } from "@/lib/auth";
 import { accessResponse } from "@/lib/http";
+import { deleteProductTree } from "@/lib/delete-cases";
 import { deleteObject } from "@/lib/s3";
 
 export const runtime = "nodejs";
@@ -170,4 +171,24 @@ function serializeTarget<
     })),
     ...caps,
   };
+}
+
+/** Admins and owners only: removes the product, its cases, runs, videos, saved logins, and files. */
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const { id } = await context.params;
+    const { target } = await requireTarget(id, "admin");
+    const removed = await deleteProductTree(target);
+    return NextResponse.json({ deleted: true, ...removed });
+  } catch (error) {
+    const denied = accessResponse(error);
+    if (denied) {
+      return denied;
+    }
+    const message = error instanceof Error ? error.message : "Could not delete the product";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
 }

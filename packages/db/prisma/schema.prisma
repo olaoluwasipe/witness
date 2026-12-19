@@ -7,31 +7,62 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// Keep in step with ROLES in apps/web/lib/auth.ts.
+enum Role {
+  viewer
+  member
+  admin
+  owner
+}
+
+/// Keep in step with runStatusSchema in packages/schema/src/run.ts. Suite runs use the same set.
+enum RunStatus {
+  queued
+  running
+  passed
+  failed
+  error
+  cancelled
+}
+
+enum CaseStatus {
+  draft
+  ready
+}
+
+/// Keep in step with artifactKindSchema in packages/schema/src/run.ts.
+enum ArtifactKind {
+  video
+  screenshot
+  trace_json
+  playwright_trace
+}
+
 model User {
-  id           String       @id @default(uuid())
-  clerkUserId  String       @unique
-  email        String
-  name         String?
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-  memberships  Membership[]
-  invitesSent  Invitation[] @relation("InvitedBy")
-  apiTokens    ApiToken[]
-  suiteRuns    SuiteRun[]
+  id          String       @id @default(uuid())
+  clerkUserId String       @unique
+  email       String
+  name        String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  memberships Membership[]
+  invitesSent Invitation[] @relation("InvitedBy")
+  apiTokens   ApiToken[]
+  suiteRuns   SuiteRun[]
 }
 
 model Workspace {
-  id           String       @id @default(uuid())
-  name         String
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-  targets      Target[]
-  suites       Suite[]
-  cases        Case[]
-  memberships  Membership[]
-  invitations  Invitation[]
-  apiTokens    ApiToken[]
-  suiteRuns    SuiteRun[]
+  id          String       @id @default(uuid())
+  name        String
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  targets     Target[]
+  suites      Suite[]
+  cases       Case[]
+  memberships Membership[]
+  invitations Invitation[]
+  apiTokens   ApiToken[]
+  suiteRuns   SuiteRun[]
 }
 
 model Membership {
@@ -40,7 +71,7 @@ model Membership {
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role        String
+  role        Role
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -53,7 +84,7 @@ model Invitation {
   workspaceId String
   workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   email       String
-  role        String
+  role        Role
   tokenHash   String    @unique
   expiresAt   DateTime
   invitedById String
@@ -65,19 +96,19 @@ model Invitation {
 }
 
 model Target {
-  id                 String    @id @default(uuid())
+  id                 String     @id @default(uuid())
   workspaceId        String
-  workspace          Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace          Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   name               String
   baseUrl            String
-  loginRecipe        Json      @default("{}")
-  viewport           Json      @default("{\"width\":1440,\"height\":900}")
-  timezone           String    @default("Africa/Lagos")
-  selectorPreference Json      @default("[\"data-testid\",\"data-test\",\"data-help\",\"aria\",\"text\"]")
-  waitStrategy       String    @default("load")
-  showCursor         Boolean   @default(false)
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  loginRecipe        Json       @default("{}")
+  viewport           Json       @default("{\"width\":1440,\"height\":900}")
+  timezone           String     @default("Africa/Lagos")
+  selectorPreference Json       @default("[\"data-testid\",\"data-test\",\"data-help\",\"aria\",\"text\"]")
+  waitStrategy       String     @default("load")
+  showCursor         Boolean    @default(false)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
   cases              Case[]
   runs               Run[]
   suiteRuns          SuiteRun[]
@@ -110,46 +141,46 @@ model ApiToken {
 }
 
 model SuiteRun {
-  id              String    @id @default(uuid())
-  workspaceId     String
-  workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  targetId        String
-  target          Target    @relation(fields: [targetId], references: [id], onDelete: Cascade)
-  idempotencyKey  String?
-  requestHash     String
-  status          String    @default("queued")
-  baseUrlOverride String?
-  createdById     String?
-  createdBy       User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  id               String    @id @default(uuid())
+  workspaceId      String
+  workspace        Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  targetId         String
+  target           Target    @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  idempotencyKey   String?
+  requestHash      String
+  status           RunStatus @default(queued)
+  baseUrlOverride  String?
+  createdById      String?
+  createdBy        User?     @relation(fields: [createdById], references: [id], onDelete: SetNull)
   createdByTokenId String?
-  createdByToken  ApiToken? @relation(fields: [createdByTokenId], references: [id], onDelete: SetNull)
-  startedAt       DateTime?
-  finishedAt      DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  runs            Run[]
+  createdByToken   ApiToken? @relation(fields: [createdByTokenId], references: [id], onDelete: SetNull)
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  runs             Run[]
 
   @@unique([workspaceId, idempotencyKey])
   @@index([targetId])
 }
 
 model Case {
-  id                String    @id @default(uuid())
+  id                String     @id @default(uuid())
   workspaceId       String
-  workspace         Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  workspace         Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   targetId          String?
-  target            Target?   @relation(fields: [targetId], references: [id], onDelete: SetNull)
+  target            Target?    @relation(fields: [targetId], references: [id], onDelete: SetNull)
   suiteId           String?
-  suite             Suite?    @relation(fields: [suiteId], references: [id], onDelete: SetNull)
+  suite             Suite?     @relation(fields: [suiteId], references: [id], onDelete: SetNull)
   externalId        String?
   title             String
   sourceEnglish     String
-  prompt            Json      @default("{}")
+  prompt            Json       @default("{}")
   spec              Json
-  specPromptVersion String?   @default("what-when-where.v1")
-  status            String    @default("draft")
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  specPromptVersion String?    @default("what-when-where.v1")
+  status            CaseStatus @default(draft)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
   runs              Run[]
 
   @@unique([targetId, externalId])
@@ -165,7 +196,7 @@ model Run {
   target           Target?    @relation(fields: [targetId], references: [id], onDelete: SetNull)
   suiteRunId       String?
   suiteRun         SuiteRun?  @relation(fields: [suiteRunId], references: [id], onDelete: SetNull)
-  status           String     @default("queued")
+  status           RunStatus  @default(queued)
   failingStepIndex Int?
   problemNote      String?
   consoleErrors    Json?
@@ -204,10 +235,10 @@ model Step {
 }
 
 model Artifact {
-  id          String @id @default(uuid())
+  id          String       @id @default(uuid())
   runId       String
-  run         Run    @relation(fields: [runId], references: [id], onDelete: Cascade)
-  kind        String
+  run         Run          @relation(fields: [runId], references: [id], onDelete: Cascade)
+  kind        ArtifactKind
   s3Key       String
   contentType String
 

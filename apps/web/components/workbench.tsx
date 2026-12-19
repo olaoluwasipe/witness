@@ -20,7 +20,7 @@ import {
 import { CaseForm, emptyPrompt, ensureStepIds } from "@/components/case-form";
 import { FilesPanel } from "@/components/files-panel";
 import { UserMenu } from "@/components/user-menu";
-import { rememberProduct } from "@/lib/recents";
+import { forgetProduct, rememberProduct } from "@/lib/recents";
 
 type RunSummary = { id: string; status: string; createdAt: string };
 
@@ -1043,6 +1043,36 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     }
   }
 
+  async function deleteProduct() {
+    if (!product) {
+      return;
+    }
+    const typed = window.prompt(
+      `Delete the product “${product.name}” with ${product.cases.length === 1 ? "its 1 test case" : `all ${product.cases.length} test cases`}, their runs and videos, saved logins, and files? This cannot be undone.\n\nType the product name to confirm.`,
+    );
+    if (typed === null) {
+      return;
+    }
+    if (typed.trim() !== product.name.trim()) {
+      setError("The name did not match, so nothing was deleted.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}`, { method: "DELETE" });
+      const data = (await response.json()) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not delete the product");
+      }
+      forgetProduct(product.id);
+      window.location.assign("/");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Could not delete the product");
+      setBusy(false);
+    }
+  }
+
   async function stopRun() {
     setError(null);
     const ids = batch
@@ -1429,6 +1459,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                 onUpload={() => fileRef.current?.click()}
                 onSample={() => void importSampleCsv()}
                 onDeleteAll={() => void deleteAllCases()}
+                onDeleteProduct={canManage ? () => void deleteProduct() : undefined}
               />
             ) : null}
           </div>
@@ -1862,6 +1893,7 @@ function CaseExplorerActions({
   onUpload,
   onSample,
   onDeleteAll,
+  onDeleteProduct,
 }: {
   canDeleteAll: boolean;
   deleteDisabled: boolean;
@@ -1870,6 +1902,8 @@ function CaseExplorerActions({
   onUpload: () => void;
   onSample: () => void;
   onDeleteAll: () => void;
+  /** Admins only; omitted for everyone else. */
+  onDeleteProduct?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -1943,6 +1977,17 @@ function CaseExplorerActions({
               onClick={() => pick(onDeleteAll)}
             >
               Delete all
+            </button>
+          ) : null}
+          {onDeleteProduct ? (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={deleteDisabled}
+              className={`${explorerActionClass} border-t border-zinc-800 text-zinc-500 hover:text-red-300`}
+              onClick={() => pick(onDeleteProduct)}
+            >
+              Delete product…
             </button>
           ) : null}
         </div>

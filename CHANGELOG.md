@@ -6,11 +6,13 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Delete a product** — admins and owners can delete a product from **Actions → Delete product…** in the workbench (type its name to confirm) or `DELETE /api/targets/:id`. It removes the cases, runs (cancelling live ones), suite runs, videos and screenshots, saved logins, and uploaded files.
 - **Parser tests and CI** — Vitest covers the English, CSV, guard, compile, and secret helpers in `packages/schema` (`pnpm test`). GitHub Actions runs a frozen install, `pnpm typecheck` (schema, web, worker), and `pnpm test` on pushes to `main` and on pull requests.
 - **API access check** — `pnpm test` fails when an exported handler under `app/api` calls none of the `require*()` access helpers, unless `apps/web/scripts/check-api-auth.mjs` lists it as public with a reason (today only the invite preview). The middleware leaves `/api` to the handlers, so a forgotten check would otherwise be open to anyone.
 
 ### Changed
 
+- **Statuses, roles, and artifact kinds are database enums** — `Run.status` and `SuiteRun.status` (`RunStatus`), `Case.status` (`CaseStatus`), `Membership.role` and `Invitation.role` (`Role`), and `Artifact.kind` (`ArtifactKind`) were free text, so a typo such as `"canceled"` was stored silently and the reaper and roll-up never treated it as finished. The migration converts each column in place and aborts without changes if any row holds an unknown value. `apps/web/lib/db-enums.ts` fails `pnpm typecheck` if the app's lists drift from the enums.
 - **Language model calls time out** — after `AI_TIMEOUT_MS` (default 30 s). A timeout, network error, 429, or 5xx (including HTML gateway pages) answers 503 "try again" instead of hanging a paste or CI suite run, or failing with a JSON syntax error.
 - **Saved-login locks renew** — a run holds its login with a 60 s lock renewed every 20 s, so a crashed worker frees that login within a minute instead of 20.
 - **README** — describes the current product (workbench, suite runs, paste a case, `AI_*` settings) instead of the week-1 hello run.
