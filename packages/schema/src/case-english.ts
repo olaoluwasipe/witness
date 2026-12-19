@@ -472,7 +472,9 @@ function stepFromIntent(intent: ActionIntent, rest: string): CasePromptActionSte
     return { intent, ...splitTargetValue(rest) };
   }
   if (intent === "wait") {
-    return { intent, target: rest || undefined, value: /^\d+$/.test(rest) ? rest : undefined };
+    // "wait for Saved" waits for "Saved".
+    const what = waitTarget(rest);
+    return { intent, target: what || undefined, value: /^\d+$/.test(what) ? what : undefined };
   }
   return { intent, target: rest || undefined };
 }
@@ -633,4 +635,9 @@ function splitComma(value: string) {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+}
+
+/** What a wait step waits for: "for Saved" is "Saved". */
+export function waitTarget(text: string): string {
+  return text.replace(/^for\s+/i, "").trim();
 }

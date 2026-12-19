@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { DEVICE_PRESETS, VIEWPORT_KINDS, customViewportItem, parseViewportCatalog, viewportSlug, type RedactedLoginCatalog, type ViewportCatalog, type ViewportItem, type ViewportKind } from "@witnessai/schema";
 import type { Product } from "./types";
+import { useExclusiveOpen } from "@/components/use-exclusive-open";
 
 export function CursorToggle({
   product,
@@ -78,7 +79,7 @@ export function ViewportPanel({
 }) {
   const catalog = parseViewportCatalog(product.viewport);
   const active = catalog.items.find((item) => item.slug === catalog.active) ?? catalog.items[0];
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExclusiveOpen("settings");
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState("");
   const [customName, setCustomName] = useState("");
@@ -169,7 +170,7 @@ export function ViewportPanel({
         <span className="setting-value ml-2 text-zinc-200">{active?.name ?? "Desktop"}</span>
       </button>
       {open ? (
-        <div className="absolute right-0 z-20 mt-2 w-[26rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl">
+        <div className="absolute right-0 z-20 mt-2 whitespace-normal w-[26rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl">
           <p className="mb-2 text-[11px] text-zinc-500">
             Active size is the default. A case Viewport field can pick another saved device.
           </p>
@@ -302,7 +303,7 @@ export function BaseUrlPanel({
   onSaved: (product: Product) => void;
   onError: (message: string | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExclusiveOpen("settings");
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState(product.baseUrl);
 
@@ -344,7 +345,7 @@ export function BaseUrlPanel({
       </button>
       {open ? (
         <form
-          className="absolute right-0 z-20 mt-2 w-[22rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
+          className="absolute right-0 z-20 mt-2 whitespace-normal w-[22rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
           onSubmit={(event) => {
             event.preventDefault();
             void save();
@@ -443,7 +444,7 @@ export function LoginPanel({
   onSaved: (product: Product) => void;
   onError: (message: string | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExclusiveOpen("topbar");
   const [saving, setSaving] = useState(false);
   const catalog = product.loginRecipe;
   const [drafts, setDrafts] = useState<LoginDraft[]>(() => draftsFromCatalog(catalog));
@@ -545,7 +546,7 @@ export function LoginPanel({
       </button>
       {open ? (
         <form
-          className="absolute right-0 z-20 mt-2 w-[26rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
+          className="absolute right-0 z-20 mt-2 whitespace-normal w-[26rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
           onSubmit={(event) => {
             event.preventDefault();
             void saveLogin();
@@ -727,7 +728,7 @@ export function SlackPanel({
   onSaved: (product: Product) => void;
   onError: (message: string | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExclusiveOpen("settings");
   const [saving, setSaving] = useState(false);
   const [webhook, setWebhook] = useState("");
   const [notify, setNotify] = useState<"failures" | "all">(product.slack?.notify ?? "failures");
@@ -797,7 +798,7 @@ export function SlackPanel({
       </button>
       {open ? (
         <form
-          className="absolute right-0 z-20 mt-2 w-[22rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
+          className="absolute right-0 z-20 mt-2 whitespace-normal w-[22rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl"
           onSubmit={(event) => {
             event.preventDefault();
             void patch(
@@ -873,7 +874,7 @@ export function SlackPanel({
  * so the header keeps room for the product and case names. Each row keeps its own panel.
  */
 export function SettingsMenu({ children }: { children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExclusiveOpen("topbar");
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -912,7 +913,7 @@ export function SettingsMenu({ children }: { children: React.ReactNode }) {
       </button>
       {/* Hidden rather than unmounted, so a panel's unsaved edits survive closing the menu. */}
       <div
-        className={`absolute right-0 z-30 mt-2 w-56 flex-col rounded-md border border-zinc-800 bg-zinc-950 py-1 shadow-xl ${open ? "flex" : "hidden"} [&>*]:w-full [&>button]:text-left [&>div>button:first-child]:flex [&>div>button:first-child]:w-full [&>div>button:first-child]:justify-between [&>button]:flex [&>button]:justify-between`}
+        className={`absolute right-0 z-30 mt-2 whitespace-normal w-56 flex-col rounded-md border border-zinc-800 bg-zinc-950 py-1 shadow-xl ${open ? "flex" : "hidden"} [&>*]:w-full [&>button]:text-left [&>div>button:first-child]:flex [&>div>button:first-child]:w-full [&>div>button:first-child]:justify-between [&>button]:flex [&>button]:justify-between`}
       >
         {children}
       </div>

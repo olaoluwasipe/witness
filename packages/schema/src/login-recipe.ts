@@ -304,3 +304,53 @@ export function resolveLoginPersona(
   const wanted = setup?.persona?.trim().toLowerCase() ?? "";
   return catalog.personas.find((entry) => entry.name.toLowerCase() === wanted) ?? null;
 }
+
+/**
+ * Whether the page is the product's sign-in page: the login URL's path, on its host or on a
+ * subdomain of it (or a parent of it). Multi-tenant apps send a signed-out user to their own
+ * tenant's sign-in page (acme.example.test/login for a login URL of example.test/login). Returns
+ * the origin to sign in on, or null when the page isn't a sign-in page.
+ */
+export function signInOriginFor(currentUrl: string, loginUrl: string): string | null {
+  let current: URL;
+  let login: URL;
+  try {
+    current = new URL(currentUrl);
+    login = new URL(loginUrl);
+  } catch {
+    return null;
+  }
+  const trim = (path: string) => path.replace(/\/+$/, "") || "/";
+  if (trim(current.pathname) !== trim(login.pathname) || current.protocol !== login.protocol) {
+    return null;
+  }
+  const a = current.hostname.toLowerCase();
+  const b = login.hostname.toLowerCase();
+  const related = a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
+  return related ? current.origin : null;
+}
+
+/**
+ * A multi-tenant app can answer example.test/crm/deals by sending you to your own tenant's home
+ * (acme.example.test/dashboard), losing the page you asked for. Returns the page you asked for on
+ * that tenant's host, to open once more, or null when there's nothing to retry.
+ */
+export function tenantRetryUrl(requestedUrl: string, finalUrl: string): string | null {
+  let requested: URL;
+  let final: URL;
+  try {
+    requested = new URL(requestedUrl);
+    final = new URL(finalUrl);
+  } catch {
+    return null;
+  }
+  const host = requested.hostname.toLowerCase();
+  const tenant = final.hostname.toLowerCase();
+  if (tenant === host || !tenant.endsWith(`.${host}`) || final.protocol !== requested.protocol) {
+    return null;
+  }
+  if (final.pathname === requested.pathname) {
+    return null;
+  }
+  return `${final.origin}${requested.pathname}${requested.search}${requested.hash}`;
+}

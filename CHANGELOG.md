@@ -6,6 +6,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Highlights in guides** — each guide screenshot marks the field or button the step used with an orange box, in the page, the print, and the downloaded HTML. Runs record where each step's target was (`Step.box`; migration `20261220100000_step_target_box`); older runs show no box.
+- **Typing in filterable dropdowns** — the recorder records typing into an `<input role="combobox">` (react-select and similar) before the option you click.
 - **Token expiry and activity** — new API tokens expire after 30 days, 90 days (default), 1 year, or never; expired tokens get 401. Members shows each token's last use, expiry, and its last 10 write requests (`ApiToken.expiresAt`, `ApiTokenEvent`; migration `20261220090000_api_token_expiry_events`).
 - **Viewports in Playwright exports** — exported files run at the product's default viewport, with cases set to another viewport (a size or a device such as iPhone 13) grouped under `test.describe("On …")`.
 - **Record file uploads** — a click that opens a file picker in the recorder lists the product's test files; picking one records an upload step, named after the file input or, when the input is hidden, the button that opens it.
@@ -29,6 +31,9 @@ All notable changes to WitnessAI are documented here.
 
 ### Changed
 
+- **One header menu open at a time** — opening Login, Schedules, Settings, Share, or Actions closes whichever was open; inside Settings, opening one panel closes the other. Long text in the header's dropdowns wraps instead of running past the box.
+- **Saved logins on multi-tenant apps** — an expired session that lands on a tenant's own sign-in page (`acme.example.test/login`) signs in there instead of failing at the first step, and opening a page that the app answers with a tenant's home (`acme.example.test/dashboard`) opens the page asked for on that tenant's host. A sign-in button that's worded differently on a tenant's page falls back to the form's submit button.
+- **Removed the unused `tour.v1` prompt** and its `Tour` schema; guides from runs replace them.
 - **Count checks count visible elements only** — an element-count expect or guard no longer counts hidden elements, so "0 Delete buttons" passes when the button is only hidden. A case that relied on counting hidden elements now sees fewer.
 - **File steps can target a button** — when no labelled file input matches, a file step clicks the element with that name and gives the file to the picker it opens.
 - **Settings menu** — Base URL, Slack, Files, Cursor, and Viewport moved from the header into one **Settings** menu; Login and Schedules stay in the bar, so the header no longer overlaps on narrower screens.
@@ -66,6 +71,12 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- **Clicks that navigate wait for the new page** — when a click starts a navigation (a page load or an in-app route change), the run waits for it before the next step, so "click Elizabeth Oriade" then "click Edit" no longer finds an Edit button on the list it's leaving.
+- **URL checks wait for navigation** — "url contains /x" read the address once, so a click that navigates a moment later failed the check; it now waits up to 5 seconds (guards keep their short timeout).
+- **Text checks find any visible copy** — "Sees X" waited on the first element with that text, so a hidden copy earlier in the page (a mobile layout, a template) failed it even when X was on screen.
+- **"wait for X" waits for X** — the English parser kept "for" in the target ("wait for Saved" looked for "for Saved"). Parsing drops it now, and runs drop it from cases saved before the fix.
+- **Whole-name matches win, then the nearest one** — a step's target is matched on its whole name before any partial match, so "Search" clicks a button named Search rather than a "Search menu…" box. When several elements match equally, Witness picks the one nearest the element the previous step used, so "click Search" after filling a search field clicks that form's button, not the one in the top bar. On a page where nothing has been used yet, matches in the page's main content (`<main>`) come before headers, sidebars, and overlays such as a dev-tool widget's "Edit" button. Guide highlights showed the wrong element being clicked. Playwright exports still take the first match.
+- **Filling a field no longer picks a link with a similar label** — a label also matches `aria-label`, so `set Contact …` could resolve to a sidebar link labelled "Contacts" and fail with "Element is not an <input>". When filling, a label only matches fields.
 - The recorder treated dropdowns drawn by the page (`role="combobox"` and similar) like a native select: it showed an empty option list and never opened the menu. They now open in the page, and the option clicked records a `choose` step.
 - The workbench header no longer wraps or overlaps on narrower windows: product settings sit in one **Settings** menu, and the breadcrumb shortens first.
 - The setup guide on a new product counted a case as "not run" until a run passed, so a product whose first run failed stayed on the guide instead of opening the case. It now steps aside once any case has run.

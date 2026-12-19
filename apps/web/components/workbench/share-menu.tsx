@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useExclusiveOpen } from "@/components/use-exclusive-open";
 
 type Share = {
   id: string;
@@ -22,7 +23,7 @@ function shortDate(value: string) {
 
 /** Create, copy, and revoke read-only links to a finished run. */
 export function ShareMenu({ runId }: { runId: string }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExclusiveOpen("topbar");
   const [days, setDays] = useState<number>(7);
   const [shares, setShares] = useState<Share[]>([]);
   const [created, setCreated] = useState<{ id: string; url: string } | null>(null);
@@ -135,7 +136,7 @@ export function ShareMenu({ runId }: { runId: string }) {
         <div
           role="dialog"
           aria-label="Share this run"
-          className="absolute right-0 z-30 mt-1 w-80 rounded-md border border-zinc-800 bg-zinc-950 p-3 text-xs shadow-lg"
+          className="absolute right-0 z-30 mt-1 whitespace-normal w-80 rounded-md border border-zinc-800 bg-zinc-950 p-3 text-xs shadow-lg"
         >
           <p className="text-zinc-300">Read-only link to this run: video, steps, and screenshots. No sign-in needed.</p>
           <div className="mt-3 flex items-center gap-2">

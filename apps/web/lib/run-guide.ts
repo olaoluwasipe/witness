@@ -27,7 +27,7 @@ export async function loadRunGuide(runId: string): Promise<RunGuide | null> {
       specSnapshot: true,
       case: { select: { title: true, spec: true, target: { select: { name: true } } } },
       target: { select: { name: true } },
-      steps: { orderBy: { index: "asc" }, select: { index: true, intent: true, ok: true, screenshotArtifactId: true } },
+      steps: { orderBy: { index: "asc" }, select: { index: true, intent: true, ok: true, screenshotArtifactId: true, box: true } },
       artifacts: { where: { kind: "screenshot" }, select: { id: true, s3Key: true } },
     },
   });
@@ -44,6 +44,7 @@ export async function loadRunGuide(runId: string): Promise<RunGuide | null> {
       stepId: step.intent,
       ok: step.ok,
       screenshot: step.screenshotArtifactId,
+      box: step.box,
     })),
   );
   return {
@@ -91,8 +92,11 @@ export function guideHtmlDocument(guide: RunGuide, images: Map<number, string>, 
   const steps = guide.steps
     .map((step) => {
       const image = images.get(step.number);
+      const mark = step.highlight
+        ? `<span class="mark" style="left:${step.highlight.left}%;top:${step.highlight.top}%;width:${step.highlight.width}%;height:${step.highlight.height}%"></span>`
+        : "";
       return `<li><p>${sentenceHtml(step.text)}</p>${
-        image ? `<img src="${image}" alt="Step ${step.number}" loading="lazy">` : ""
+        image ? `<div class="shot"><img src="${image}" alt="Step ${step.number}" loading="lazy">${mark}</div>` : ""
       }</li>`;
     })
     .join("\n");
@@ -110,7 +114,9 @@ export function guideHtmlDocument(guide: RunGuide, images: Map<number, string>, 
   li { margin: 0 0 32px; }
   li::marker { font-weight: 600; color: #71717a; }
   li p { margin: 0 0 12px; }
+  .shot { position: relative; }
   img { display: block; width: 100%; border: 1px solid #e4e4e7; border-radius: 8px; }
+  .mark { position: absolute; border: 3px solid #f97316; border-radius: 6px; box-shadow: 0 0 0 4px rgba(249, 115, 22, 0.25); pointer-events: none; }
   footer { color: #a1a1aa; font-size: 13px; border-top: 1px solid #e4e4e7; padding-top: 16px; }
   @media print { body { margin: 0; } li { break-inside: avoid; } }
 </style>

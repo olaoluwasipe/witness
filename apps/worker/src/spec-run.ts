@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { devices, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from "playwright";
+import { devices, type BrowserContext, type BrowserContextOptions, type Frame, type Locator, type Page } from "playwright";
 import { prisma } from "@witnessai/db";
 import type { Prisma } from "@witnessai/db";
 import {
   caseSpecSchema,
   resolveLoginPersona,
+  tenantRetryUrl,
+  waitTarget,
   shouldUseSavedLogin,
   isAnonymousPersona,
   activeGuard,
@@ -25,6 +27,7 @@ import {
   type TargetKind,
   type Trace,
   type LocatorSuggestion,
+  type TargetBox,
   type TraceAction,
   type TraceActionType,
   type ViewportItem,
@@ -34,11 +37,11 @@ import {
   applyLoginRecipe,
   loadStorageState,
   persistStorageState,
-  sessionLooksStale,
+  staleSessionSignInBase,
 } from "./auth/recipes.js";
 import { createCancelWatch, RunCancelledError } from "./cancel.js";
 import { tryAcquirePersonaLock, type PersonaLock } from "./persona-lock.js";
-import { DEFAULT_SELECTOR_PREFERENCE, LocatorNotFoundError, resolveLocator } from "./locators.js";
+import { DEFAULT_SELECTOR_PREFERENCE, LocatorNotFoundError, noteUsedElement, resolveLocator } from "./locators.js";
 import { clickLocator, fillLocator, installPointer, movePointerTo } from "./pointer.js";
 import { startScreencast } from "./screencast.js";
 import { downloadToFile, isMissingObject, productFileKey, uploadFile, uploadJson } from "./s3.js";
@@ -380,18 +383,17 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
             );
             continue;
           }
+          shownTargets.delete(sessionPage);
           let result = await executeStep(sessionPage, step, target, workDir, capturedResponses);
-          if (
-            step.intent === "navigate" &&
-            shouldLogin &&
-            recipe &&
-            target.id &&
-            !signedInWithCredentials &&
-            (await sessionLooksStale(sessionPage, recipe, target.baseUrl))
-          ) {
+          const signInBase =
+            step.intent === "navigate" && shouldLogin && recipe && target.id && !signedInWithCredentials
+              ? await staleSessionSignInBase(sessionPage, recipe, target.baseUrl)
+              : null;
+          if (signInBase && recipe && target.id) {
             await applyLoginRecipe(sessionPage, sessionContext, recipe, {
               id: target.id,
-              baseUrl: target.baseUrl,
+              // A tenant's own sign-in page (acme.example.test/login) signs in there.
+              baseUrl: signInBase,
               selectorPreference: target.selectorPreference,
               showCursor: target.showCursor,
             }, personaName);
@@ -401,6 +403,7 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
             await persistStorageState(sessionContext, recipe, target.id, personaName).catch(() => undefined);
           }
           await pause(target.pace.stepDwellMs);
+          const box = takeShownTarget(sessionPage);
           const screenshot = await captureScreenshot(sessionPage, workDir, runId, index);
           actions.push(
             makeAction({
@@ -413,6 +416,7 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
               candidates: result.candidates,
               value: publicStepValue(step, result.value),
               screenshot,
+              box,
               ok: true,
               error: null,
             }),
@@ -713,10 +717,15 @@ export async function executeStep(
       const url = resolveTargetUrl(target.baseUrl, step.route);
       const waitUntil = target.waitStrategy === "networkidle_capped" ? "domcontentloaded" : "load";
       await page.goto(url, { waitUntil });
+      const retry = tenantRetryUrl(url, page.url());
+      if (retry) {
+        // Sent to a tenant's own host: open the page asked for there.
+        await page.goto(retry, { waitUntil });
+      }
       if (target.waitStrategy === "networkidle_capped") {
         await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
       }
-      return { type: "goto", selector: step.route ?? null, candidates: [], value: url };
+      return { type: "goto", selector: step.route ?? null, candidates: [], value: retry ?? url };
     }
     case "click": {
       const found = await resolveLocator(
@@ -727,7 +736,7 @@ export async function executeStep(
         locateKind(step),
       );
       await showInView(found.locator, target.pace);
-      await clickLocator(page, found.locator, target.showCursor);
+      await clickThenSettle(page, found.locator, target);
       return {
         type: "click",
         selector: found.selector,
@@ -805,14 +814,16 @@ export async function executeStep(
       return { type: "press", selector: null, candidates: [], value: "Enter" };
     }
     case "wait": {
-      const ms = parseTimeout(step.value ?? step.target);
+      // Older cases kept "for" from "wait for Saved".
+      const waitFor = step.target ? waitTarget(step.target) : step.target;
+      const ms = parseTimeout(step.value ?? waitFor);
       if (ms !== null) {
         await pause(ms);
         return { type: "wait", selector: null, candidates: [], value: String(ms) };
       }
       const found = await resolveLocator(
         page,
-        required(step.target, "wait needs a target or timeout"),
+        required(waitFor, "wait needs a target or timeout"),
         target.selectorPreference,
         "any",
         locateKind(step),
@@ -822,7 +833,7 @@ export async function executeStep(
         type: "wait",
         selector: found.selector,
         candidates: found.candidates,
-        value: step.target ?? null,
+        value: waitFor ?? null,
       };
     }
     case "assert": {
@@ -918,7 +929,9 @@ async function assertCheck(
   if (check.kind === "visible_text") {
     for (const text of check.texts) {
       const needle = collapseSpace(text);
-      const locator = page.getByText(needle, { exact: false }).first();
+      // Any visible copy counts: a hidden one earlier in the page (a mobile layout, a template)
+      // shouldn't hide it.
+      const locator = page.getByText(needle, { exact: false }).filter({ visible: true }).first();
       await locator.waitFor({ state: "visible", ...(timeoutMs ? { timeout: timeoutMs } : {}) });
       await showInView(locator, target.pace);
     }
@@ -935,7 +948,13 @@ async function assertCheck(
     return;
   }
   if (check.kind === "url") {
-    const current = page.url();
+    // A click that navigates may still be on its way: give the address a moment to change.
+    const deadline = Date.now() + (timeoutMs ?? 5_000);
+    let current = page.url();
+    while (!urlMatches(current, check.value, check.match ?? "contains") && Date.now() < deadline) {
+      await page.waitForTimeout(100);
+      current = page.url();
+    }
     if (!urlMatches(current, check.value, check.match ?? "contains")) {
       throw new Error(`Expected url to ${check.match ?? "contain"} "${check.value}", got "${current}"`);
     }
@@ -1058,7 +1077,68 @@ async function chooseValue(page: Page, locator: Locator, value: string, showCurs
   await clickLocator(page, page.getByText(value, { exact: false }).first(), showCursor);
 }
 
+/**
+ * Click, and if the click starts a navigation (a new page, or an in-app route change) within a
+ * moment, wait for it to load, so the next step looks at the page the click led to.
+ */
+async function clickThenSettle(page: Page, locator: Locator, target: TargetConfig) {
+  let navigated = false;
+  const onNavigate = (frame: Frame) => {
+    if (frame === page.mainFrame()) {
+      navigated = true;
+    }
+  };
+  page.on("framenavigated", onNavigate);
+  try {
+    await clickLocator(page, locator, target.showCursor);
+    const until = Date.now() + 400;
+    while (!navigated && Date.now() < until) {
+      await page.waitForTimeout(50);
+    }
+  } finally {
+    page.off("framenavigated", onNavigate);
+  }
+  if (!navigated) {
+    return;
+  }
+  await page.waitForLoadState("domcontentloaded").catch(() => undefined);
+  if (target.waitStrategy === "networkidle_capped") {
+    await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+  }
+}
+
+/** The last target each page showed, with the URL then, so the step's screenshot can mark it. */
+const shownTargets = new WeakMap<Page, { box: TargetBox; url: string }>();
+
+async function rememberTarget(locator: Locator) {
+  const page = locator.page();
+  // The next step's target, if its name matches several elements, is the one nearest this.
+  await noteUsedElement(locator);
+  const rect = await locator.first().boundingBox({ timeout: 1_000 }).catch(() => null);
+  const size = page.viewportSize();
+  if (!rect || !size || rect.width <= 0 || rect.height <= 0) {
+    shownTargets.delete(page);
+    return;
+  }
+  shownTargets.set(page, {
+    box: { ...rect, viewportWidth: size.width, viewportHeight: size.height },
+    url: page.url(),
+  });
+}
+
+/** The target to mark on a step's screenshot: only if the page hasn't moved to another URL since. */
+function takeShownTarget(page: Page): TargetBox | undefined {
+  const shown = shownTargets.get(page);
+  shownTargets.delete(page);
+  return shown && shown.url === page.url() ? shown.box : undefined;
+}
+
 async function showInView(locator: Locator, pace: RunPace) {
+  await showInViewOnly(locator, pace);
+  await rememberTarget(locator);
+}
+
+async function showInViewOnly(locator: Locator, pace: RunPace) {
   if (!pace.smoothScroll) {
     // Playwright scrolls actionable elements itself; only asserts need this, and instantly.
     await locator.scrollIntoViewIfNeeded().catch(() => undefined);
@@ -1109,6 +1189,7 @@ function makeAction(input: {
   skipped?: boolean;
   error: string | null;
   suggestions?: LocatorSuggestion[];
+  box?: TargetBox;
 }): TraceAction {
   return {
     index: input.index,
@@ -1125,6 +1206,7 @@ function makeAction(input: {
     skipped: input.skipped ?? false,
     error: input.error,
     ...(input.suggestions && input.suggestions.length > 0 ? { suggestions: input.suggestions } : {}),
+    ...(input.box ? { box: input.box } : {}),
   };
 }
 
@@ -1191,6 +1273,7 @@ async function persistOutcome(input: {
         ok: action.ok,
         error: action.error,
         suggestions: action.suggestions ?? undefined,
+        box: action.box ?? undefined,
         screenshotArtifactId: action.screenshot
           ? (screenshotIds.get(action.screenshot) ?? null)
           : null,

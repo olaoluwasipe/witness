@@ -20,6 +20,16 @@ export const traceViewportSchema = z.object({
   height: z.number().int().positive(),
 });
 
+export const targetBoxSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  width: z.number().nonnegative(),
+  height: z.number().nonnegative(),
+  viewportWidth: z.number().positive(),
+  viewportHeight: z.number().positive(),
+});
+export type TargetBox = z.infer<typeof targetBoxSchema>;
+
 export const traceActionSchema = z.object({
   index: z.number().int().nonnegative(),
   type: traceActionTypeSchema,
@@ -36,6 +46,11 @@ export const traceActionSchema = z.object({
   error: z.string().nullable(),
   /** Near matches on the page when the target was not found. */
   suggestions: z.array(locatorSuggestionSchema).optional(),
+  /**
+   * Where the step's target was on the screenshot (CSS pixels, with the viewport size), when the
+   * page was still at the same URL when the screenshot was taken.
+   */
+  box: targetBoxSchema.optional(),
 });
 
 export const traceConsoleEntrySchema = z.object({

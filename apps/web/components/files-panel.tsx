@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useExclusiveOpen } from "@/components/use-exclusive-open";
 
 export function FilesPanel({
   productId,
@@ -15,7 +16,7 @@ export function FilesPanel({
   onChange: (files: string[]) => void;
   onError: (message: string | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExclusiveOpen("settings");
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -78,7 +79,7 @@ export function FilesPanel({
         </span>
       </button>
       {open ? (
-        <div className="absolute right-0 z-20 mt-2 w-[22rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl">
+        <div className="absolute right-0 z-20 mt-2 whitespace-normal w-[22rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl">
           <p className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
             Test files
           </p>

@@ -294,7 +294,7 @@ class Recording {
         }
         if (opensOptionList(element) && named.target) {
           await this.page.mouse.click(at.x, at.y);
-          this.focused = null;
+          this.focused = isTextField(element) ? { element, target: named.target } : null;
           this.openList = { target: named.target, kind: element.tag === "button" || element.role === "button" ? "button" : undefined };
           await this.settle();
           return;
@@ -346,6 +346,9 @@ class Recording {
         await this.page.keyboard.press(command.key);
         if (command.key === "Backspace") {
           await this.recordTyping();
+        } else if (command.key === "Enter" && this.openList) {
+          // Enter picks the highlighted option in an open list; which one isn't visible to us.
+          await this.emit({ kind: "error", message: "Click the option instead of pressing Enter, so the pick is recorded." });
         } else if (command.key === "Enter" && this.focused) {
           this.focused = null;
           await this.record({ intent: "submit" });

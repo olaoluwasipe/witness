@@ -4,6 +4,8 @@
 
 Lets you save UI login credentials on a product. Prefer **named logins** (see `named-logins.md`): each persona has credentials and a Playwright `storageState`. A dead session falls back to credentials and refreshes the snapshot.
 
+**Apps with a sign-in page per tenant.** When a saved session has expired and the app sends you to a tenant's own sign-in page (`acme.example.test/login` for a login URL of `example.test/login`), Witness signs in there. When opening a page sends you to a tenant's home instead (`example.test/crm/deals` → `acme.example.test/dashboard`), Witness opens the page you asked for on that tenant's host (`acme.example.test/crm/deals`). If the named sign-in button isn't on the page (tenants can word it their own way), the form's submit button is used.
+
 Optional username, password, and submit field targets override guesses such as Email / Sign in. Each case has **Use saved login**. Off skips the product session. Empty / anonymous personas still skip unless you check the box. **Clear all** removes every persona and session.
 
 ## Who uses it

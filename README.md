@@ -1,12 +1,12 @@
 # WitnessAI
 
-English cases become browser traces, videos, and tours. Cypress is an export, not the engine.
+English cases become browser runs with videos, step-by-step guides, and Playwright tests you can take with you.
 
 Write a case in English, a CSV row, or the What / When / Where form; the worker runs it in Chromium and keeps a video, screenshots, and a trace of every step. Run cases from the workbench, or post them from CI as a suite run.
 
 ## Stack
 
-Next.js control plane, Postgres, Playwright worker, MinIO, Redis/BullMQ. Structured English and CSV parse offline; free-form English goes to any OpenAI-compatible chat API (`AI_*`). Summaries and tours are not wired yet.
+Next.js control plane, Postgres, Playwright worker, MinIO, Redis/BullMQ. Structured English and CSV parse offline; free-form English goes to any OpenAI-compatible chat API (`AI_*`). Run summaries (`note.v1`) are not wired yet.
 
 ## Prerequisites
 
@@ -97,8 +97,8 @@ The web app and worker run on the host; Compose only runs Postgres, Redis, and M
 ```
 apps/web          Next.js control plane
 apps/worker       Playwright + BullMQ
-packages/schema   Zod: CaseSpec, Trace, Tour
+packages/schema   Zod: CaseSpec, Trace, guides, Playwright export
 packages/db       Prisma
-packages/prompts  Versioned LLM prompts (parse.v1 wired; note.v1 and tour.v1 not yet)
+packages/prompts  Versioned LLM prompts (parse.v1 wired; note.v1 not yet)
 fixtures/cases    Sample English cases
 ```

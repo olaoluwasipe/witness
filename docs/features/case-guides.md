@@ -2,7 +2,7 @@
 
 ## What it does
 
-A passing run can be read as a how-to guide. **Guide** on a passed run (next to Share) opens `/runs/:id/guide`: the case title, then one plain sentence per step with the screenshot taken at that step ("Enter **Ada Lovelace** in **Full name**.", "Click **Request demo**.", "You should see **Thanks, we'll be in touch**."). Waits and branch checks are left out; the branch arm the run took is shown. Secret steps read "Enter your **Password**." and never show the value.
+A passing run can be read as a how-to guide. Each screenshot has an orange box around the field or button the step used (not on "Open" steps, and not when the step left the page, such as a click that navigates). **Guide** on a passed run (next to Share) opens `/runs/:id/guide`: the case title, then one plain sentence per step with the screenshot taken at that step ("Enter **Ada Lovelace** in **Full name**.", "Click **Request demo**.", "You should see **Thanks, we'll be in touch**."). Waits and branch checks are left out; the branch arm the run took is shown. Secret steps read "Enter your **Password**." and never show the value.
 
 From the guide page:
 
@@ -29,6 +29,5 @@ API (viewers): `GET /api/runs/:id/guide?format=md` (Markdown) or `?format=html` 
 
 ## Known gaps
 
-- Screenshots are whole-page frames; there is no highlight on the element the step used.
 - The wording is fixed English; there is no editing of a sentence before export.
 - Uses the run's screenshots as they are, including any test data shown on screen.

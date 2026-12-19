@@ -8,7 +8,7 @@
 |---|---|
 | Click a button, link, tab, checkbox | `click <name>` with its kind (`as: button`, `link`, `checkbox`…) |
 | Click a field, then type | `set <label> to <value>`; more typing into the same field updates that one step. Password fields are marked secret (stored encrypted, shown as ••••). |
-| Click a dropdown | A native `<select>`: Witness lists its options; picking one records `choose <option> in <label>`. A dropdown drawn by the page (`role="combobox"`, `role="listbox"`, or a button with `aria-haspopup="listbox"`): it opens in the page, and clicking an option records the same `choose` step. Clicking something else instead records the click that opened it. |
+| Click a dropdown | A native `<select>`: Witness lists its options; picking one records `choose <option> in <label>`. A dropdown drawn by the page (`role="combobox"`, `role="listbox"`, or a button with `aria-haspopup="listbox"`): it opens in the page, and clicking an option records the same `choose` step. Clicking something else instead records the click that opened it. A dropdown you type into to filter (an `<input role="combobox">`, as in react-select) records the typing too: `set Country to Fra`, then `choose France in Country`. |
 | Enter in a field | `submit` |
 | **Check text**, then click text | `assert` that the text is shown |
 | Click something that opens a file picker | Witness lists the product's test files (**Settings → Files**); picking one records `set <field> as file = <name>`, named after the file input's label, or after the button you clicked when the input is hidden |
@@ -48,12 +48,12 @@ Re-record: a five-step form case whose button was renamed failed at step 4; **Re
 
 Uploads: on a page with a labelled file input and a hidden one behind an "Attach receipt" button, both clicks opened the file list, each recorded an upload step (named "Invoice" and "Attach receipt"), the page showed both files arrived, and the saved case ran and passed.
 
-Dropdowns: on a page with a button that opens a list and a `role="combobox"`, picking an option in each recorded `choose 11-50 in Team size` and `choose Asia in Region`; the case passed in Witness and as a Playwright export. Opening a list and then clicking elsewhere kept the click that opened it.
+Dropdowns: on a page with a button that opens a list and a `role="combobox"`, picking an option in each recorded `choose 11-50 in Team size` and `choose Asia in Region`; the case passed in Witness and as a Playwright export. Opening a list and then clicking elsewhere kept the click that opened it. Typing into a filterable `<input role="combobox">`: clicking it, typing "fi", and clicking Finland recorded `set Country to fi` and `choose Finland in Country`; the case passed in Witness and as a Playwright export.
 
 ## Known gaps
 
 - Hover-only menus, drag and drop, and right-clicks aren't recorded.
 - An upload records one file from the product's test files; files from your computer have to be added under **Settings → Files** first.
-- Dropdowns you type into to filter (an input with `role="combobox"`) don't record the typing.
+- In a dropdown you type into, pick the option with a click; Enter isn't recorded as a pick.
 - Clicks inside iframes are not recorded.
 - Shortcuts with Ctrl/Cmd/Alt are not sent to the page.

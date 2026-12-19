@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { Product } from "./types";
+import { useExclusiveOpen } from "@/components/use-exclusive-open";
 
 type ScheduleResult = { id: string; status: string; createdAt: string; finishedAt: string | null };
 type Schedule = {
@@ -73,7 +74,7 @@ export function SchedulesPanel({
   canManage: boolean;
   onError: (message: string | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExclusiveOpen("topbar");
   const [schedules, setSchedules] = useState<Schedule[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -148,7 +149,7 @@ export function SchedulesPanel({
         Schedules
       </button>
       {open ? (
-        <div className="absolute right-0 z-20 mt-2 w-[26rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl">
+        <div className="absolute right-0 z-20 mt-2 whitespace-normal w-[26rem] rounded-md border border-zinc-800 bg-zinc-900 p-3 shadow-xl">
           <p className="text-[11px] leading-snug text-zinc-400">
             Runs cases on a timer, with video, retries, and Slack alerts when a check starts failing or recovers.
           </p>

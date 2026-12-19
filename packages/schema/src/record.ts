@@ -115,7 +115,12 @@ export function opensOptionList(element: RecordedElement) {
 /** Whether typing goes into this element: the worker records `set` steps for these. */
 export function isTextField(element: RecordedElement) {
   const kind = recordedKind(element);
-  return kind === "textbox" || kind === "textarea" || element.role === "textbox" || element.role === "searchbox";
+  // A dropdown you type into to filter (react-select and the like) takes typing too.
+  const filterInput =
+    element.tag === "input" && element.role === "combobox" && FIELD_TYPES.has(element.inputType ?? "");
+  return (
+    kind === "textbox" || kind === "textarea" || element.role === "textbox" || element.role === "searchbox" || filterInput
+  );
 }
 
 /** What a click on an element records (null: nothing useful to name, so nothing recorded). */

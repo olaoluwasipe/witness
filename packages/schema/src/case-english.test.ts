@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseStepLines, parseStructuredEnglish, tryParseStructuredEnglish } from "./case-english";
+import { parseStepLines, parseStructuredEnglish, tryParseStructuredEnglish, waitTarget } from "./case-english";
 import { promptToSourceEnglish, type CasePrompt } from "./case-prompt";
 import { parseCaseCsvRecords, SAMPLE_CASES_CSV } from "./case-csv";
 
@@ -279,5 +279,13 @@ describe("When fields in English", () => {
   it("explains a bad severity or saved-login value", () => {
     expect(() => when("Severity: critical")).toThrow('Severity must be blocker, high, medium (got "critical")');
     expect(() => when("Saved login: maybe")).toThrow('Saved login must be on or off (got "maybe")');
+  });
+});
+
+describe("wait steps", () => {
+  it("waits for the text after 'for'", () => {
+    expect(waitTarget("for Nothing has been changed yet")).toBe("Nothing has been changed yet");
+    expect(waitTarget("For 2s")).toBe("2s");
+    expect(waitTarget("Saved")).toBe("Saved");
   });
 });

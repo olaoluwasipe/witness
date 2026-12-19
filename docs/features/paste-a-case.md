@@ -48,6 +48,6 @@ Free-form English needs `AI_API_KEY` and `AI_MODEL`. Structured fixture English 
 
 - Relative times such as `tomorrow 10:00` are stored as-is; they are not resolved.
 - Fixtures in the When clause are metadata only (no seeding).
-- `note.v1` / `tour.v1` are still unwired.
+- `note.v1` is still unwired. (Guides from runs need no model; see [case guides](case-guides.md).)
 - English pasted or typed by someone (`specPromptVersion` `parse.v1`) is kept as written, so an old one-line When there can still misread severity, category, and folder.
 - Secret step values are written as `••••`, so re-parsing generated English needs the secret re-entered.

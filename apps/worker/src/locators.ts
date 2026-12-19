@@ -1,4 +1,4 @@
-import type { Locator, Page } from "playwright";
+import type { ElementHandle, Locator, Page } from "playwright";
 import {
   rankLocatorSuggestions,
   targetKindDef,
@@ -103,7 +103,8 @@ export type ResolvedLocator = {
   candidates: string[];
 };
 
-type Attempt = { name: string; locator: Locator };
+/** `exact`: the same match on the whole name, tried before any partial match. */
+type Attempt = { name: string; locator: Locator; exact?: Locator };
 
 export async function resolveLocator(
   page: Page,
@@ -121,11 +122,9 @@ export async function resolveLocator(
   const attempts = buildAttempts(page, label, preference, mode, kind);
   const candidates = attempts.map((attempt) => attempt.name);
 
-  for (const attempt of attempts) {
-    const locator = attempt.locator.first();
-    if (await locator.isVisible().catch(() => false)) {
-      return finish({ locator, selector: attempt.name, candidates }, kind);
-    }
+  const found = await pickVisible(page, attempts);
+  if (found) {
+    return finish({ locator: found.locator, selector: found.name, candidates }, kind);
   }
 
   const [first, ...rest] = attempts;
@@ -148,11 +147,9 @@ export async function resolveLocator(
     throw new LocatorNotFoundError(`Could not find "${label}". Tried ${candidates.join(", ")}.${hint}`, suggestions);
   }
 
-  for (const attempt of attempts) {
-    const locator = attempt.locator.first();
-    if (await locator.isVisible().catch(() => false)) {
-      return finish({ locator, selector: attempt.name, candidates }, kind);
-    }
+  const appeared = await pickVisible(page, attempts);
+  if (appeared) {
+    return finish({ locator: appeared.locator, selector: appeared.name, candidates }, kind);
   }
 
   return finish(
@@ -163,6 +160,77 @@ export async function resolveLocator(
     },
     kind,
   );
+}
+
+/** The element each page's last step used, to choose between equally good matches. */
+const lastUsed = new WeakMap<Page, ElementHandle>();
+
+/** Remember the element a step just used. */
+export async function noteUsedElement(locator: Locator) {
+  const handle = await locator.first().elementHandle({ timeout: 1_000 }).catch(() => null);
+  if (handle) {
+    lastUsed.set(locator.page(), handle);
+  } else {
+    lastUsed.delete(locator.page());
+  }
+}
+
+// How close each element is to `last`: the depth of their deepest shared ancestor. On a page
+// where nothing has been used yet (`last` is gone), elements in the main content score 1 and the
+// rest (headers, sidebars, overlays such as dev-tool widgets) 0. Built from a string, so the
+// bundler's helpers don't leak into the page.
+const CLOSENESS = new Function(
+  "els",
+  "last",
+  `const depth = (n) => { let d = 0; while (n && n.parentNode) { d++; n = n.parentNode; } return d; };
+   if (!last || !last.isConnected) return els.map((el) => (el.closest("main, [role=main]") ? 1 : 0));
+   const up = new Set();
+   for (let n = last; n; n = n.parentNode) up.add(n);
+   return els.map((el) => { let n = el; while (n && !up.has(n)) n = n.parentNode; return n ? depth(n) : 0; });`,
+) as (els: Element[], last: Node) => number[];
+
+/**
+ * The visible element to use: whole-name matches before partial ones and, among several, the one
+ * nearest the element the last step used ("Search" right after filling a search field is that
+ * form's button, not the one in the top bar). Otherwise the first, in attempt order.
+ */
+async function pickVisible(page: Page, attempts: Attempt[]): Promise<{ locator: Locator; name: string } | null> {
+  for (const exactPass of [true, false]) {
+    const matches: { locator: Locator; name: string; count: number }[] = [];
+    for (const attempt of attempts) {
+      const base = exactPass ? (attempt.exact ?? attempt.locator) : attempt.locator;
+      const visible = base.filter({ visible: true });
+      const count = await visible.count().catch(() => 0);
+      if (count > 0) {
+        matches.push({ locator: visible, name: attempt.name, count });
+      }
+    }
+    const [firstMatch] = matches;
+    if (!firstMatch) {
+      continue;
+    }
+    const last = lastUsed.get(page) ?? null;
+    const total = matches.reduce((sum, match) => sum + match.count, 0);
+    if (total === 1) {
+      return { locator: firstMatch.locator.first(), name: firstMatch.name };
+    }
+    let best = { score: -1, locator: firstMatch.locator.first(), name: firstMatch.name };
+    for (const match of matches) {
+      // `last` may be null (nothing used on this page yet); the page code handles that.
+      const evaluateAll = match.locator.evaluateAll.bind(match.locator) as unknown as (
+        fn: typeof CLOSENESS,
+        arg: ElementHandle | null,
+      ) => Promise<number[]>;
+      const scores = await evaluateAll(CLOSENESS, last).catch(() => [] as number[]);
+      scores.forEach((score, index) => {
+        if (score > best.score) {
+          best = { score, locator: match.locator.nth(index), name: match.name };
+        }
+      });
+    }
+    return { locator: best.locator, name: best.name };
+  }
+  return null;
 }
 
 function finish(found: ResolvedLocator, kind: TargetKind): ResolvedLocator {
@@ -208,7 +276,7 @@ function buildAttempts(
   if (resolved === "text") {
     attempts.push({
       name: `getByText(${target})`,
-      locator: page.getByText(target, { exact: false }),
+      ...loose((exact) => page.getByText(target, { exact })),
     });
     return attempts;
   }
@@ -216,7 +284,7 @@ function buildAttempts(
   if (resolved === "placeholder") {
     attempts.push({
       name: `getByPlaceholder(${target})`,
-      locator: page.getByPlaceholder(target, { exact: false }),
+      ...loose((exact) => page.getByPlaceholder(target, { exact })),
     });
     return attempts;
   }
@@ -248,7 +316,7 @@ function buildAttempts(
         if (resolved === "any") {
           attempts.push({
             name: `getByText(${target})`,
-            locator: page.getByText(target, { exact: false }),
+            ...loose((exact) => page.getByText(target, { exact })),
           });
         }
         break;
@@ -268,36 +336,31 @@ function ariaAttempts(page: Page, target: string, kind: TargetKind, mode: Locate
 
   const attempts: Attempt[] = [];
   if (def.labeled) {
-    attempts.push({
-      name: `getByLabel(${target})`,
-      locator: page.getByLabel(target, { exact: false }),
-    });
+    attempts.push(labelAttempt(page, target, mode));
   }
   if (def.placeholder) {
     attempts.push({
       name: `getByPlaceholder(${target})`,
-      locator: page.getByPlaceholder(target, { exact: false }),
+      ...loose((exact) => page.getByPlaceholder(target, { exact })),
     });
   }
   if (def.alt) {
     attempts.push({
       name: `getByAltText(${target})`,
-      locator: page.getByAltText(target, { exact: false }),
+      ...loose((exact) => page.getByAltText(target, { exact })),
     });
   }
   for (const role of def.roles ?? []) {
-    const options: { name: string; exact: boolean; level?: number } = {
-      name: target,
-      exact: false,
-    };
-    if (def.headingLevel) {
-      options.level = def.headingLevel;
-    }
+    const level = def.headingLevel;
     attempts.push({
-      name: def.headingLevel
-        ? `getByRole(${role}[level=${def.headingLevel}], ${target})`
-        : `getByRole(${role}, ${target})`,
-      locator: page.getByRole(role as Parameters<Page["getByRole"]>[0], options),
+      name: level ? `getByRole(${role}[level=${level}], ${target})` : `getByRole(${role}, ${target})`,
+      ...loose((exact) =>
+        page.getByRole(role as Parameters<Page["getByRole"]>[0], {
+          name: target,
+          exact,
+          ...(level ? { level } : {}),
+        }),
+      ),
     });
   }
   if (def.css && !def.labeled) {
@@ -310,27 +373,47 @@ function ariaAttempts(page: Page, target: string, kind: TargetKind, mode: Locate
   return attempts;
 }
 
+/** Elements you can type into or pick from. */
+const FILLABLE =
+  'input:not([type="hidden"]), textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"]';
+
+/**
+ * A label match. A label also matches aria-label, so "Contact" can find a sidebar link labelled
+ * "Contacts"; when filling, only fields count.
+ */
+function labelAttempt(page: Page, target: string, mode: LocateMode): Attempt {
+  return {
+    name: `getByLabel(${target})`,
+    ...loose((exact) => {
+      const locator = page.getByLabel(target, { exact });
+      return mode === "fill" ? locator.and(page.locator(FILLABLE)) : locator;
+    }),
+  };
+}
+
+/** A name match, with the same match on the whole name to try first. */
+function loose(make: (exact: boolean) => Locator): { locator: Locator; exact: Locator } {
+  return { locator: make(false), exact: make(true) };
+}
+
 function mixedAriaAttempts(page: Page, target: string, mode: LocateMode): Attempt[] {
   const attempts: Attempt[] = [
-    {
-      name: `getByLabel(${target})`,
-      locator: page.getByLabel(target, { exact: false }),
-    },
+    labelAttempt(page, target, mode),
     ...idAttempts(page, target),
   ];
   if (mode === "fill" || mode === "any") {
     attempts.push(
       {
         name: `getByPlaceholder(${target})`,
-        locator: page.getByPlaceholder(target, { exact: false }),
+        ...loose((exact) => page.getByPlaceholder(target, { exact })),
       },
       {
         name: `getByRole(textbox, ${target})`,
-        locator: page.getByRole("textbox", { name: target, exact: false }),
+        ...loose((exact) => page.getByRole("textbox", { name: target, exact })),
       },
       {
         name: `getByRole(combobox, ${target})`,
-        locator: page.getByRole("combobox", { name: target, exact: false }),
+        ...loose((exact) => page.getByRole("combobox", { name: target, exact })),
       },
     );
   }
@@ -338,15 +421,15 @@ function mixedAriaAttempts(page: Page, target: string, mode: LocateMode): Attemp
     attempts.push(
       {
         name: `getByRole(button, ${target})`,
-        locator: page.getByRole("button", { name: target, exact: false }),
+        ...loose((exact) => page.getByRole("button", { name: target, exact })),
       },
       {
         name: `getByRole(link, ${target})`,
-        locator: page.getByRole("link", { name: target, exact: false }),
+        ...loose((exact) => page.getByRole("link", { name: target, exact })),
       },
       {
         name: `getByRole(menuitem, ${target})`,
-        locator: page.getByRole("menuitem", { name: target, exact: false }),
+        ...loose((exact) => page.getByRole("menuitem", { name: target, exact })),
       },
     );
   }

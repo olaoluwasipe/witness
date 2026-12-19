@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guideFromRun, guideMarkdown, guideSentence, guideSentenceHtml } from "./guide";
+import { guideFromRun, guideHighlight, guideMarkdown, guideSentence, guideSentenceHtml } from "./guide";
 import type { CaseSpecStep } from "./case-spec";
 
 const steps: CaseSpecStep[] = [
@@ -52,5 +52,21 @@ describe("guide", () => {
     const md = guideMarkdown({ title: "Book a demo", product: "Acme", steps: guideFromRun({ steps }, run(["s1", "s2"])) });
     expect(md).toBe("# Book a demo\n\n_Acme_\n\n1. Open the home page.\n2. Enter **Ada** in **Full name**.\n");
     expect(guideSentenceHtml("Click **<b>x</b>**.")).toBe("Click <strong>&lt;b&gt;x&lt;/b&gt;</strong>.");
+  });
+
+  it("turns a target box into a padded highlight, and skips opening a page", () => {
+    const box = { x: 100, y: 200, width: 188, height: 38, viewportWidth: 1000, viewportHeight: 500 };
+    expect(guideHighlight(box)).toEqual({ left: 9.4, top: 38.8, width: 20, height: 10 });
+    expect(guideHighlight({ ...box, x: -20, width: 30 })).toEqual({ left: 0, top: 38.8, width: 1.6, height: 10 });
+    expect(guideHighlight({ x: 1 })).toBeNull();
+    expect(guideHighlight(undefined)).toBeNull();
+    const guide = guideFromRun(
+      { steps: [steps[0]!, steps[1]!] },
+      [
+        { index: 0, stepId: "s1", ok: true, screenshot: "a", box },
+        { index: 1, stepId: "s2", ok: true, screenshot: "b", box },
+      ],
+    );
+    expect(guide.map((step) => step.highlight)).toEqual([null, { left: 9.4, top: 38.8, width: 20, height: 10 }]);
   });
 });

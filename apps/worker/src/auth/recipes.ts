@@ -2,6 +2,7 @@ import { prisma } from "@witnessai/db";
 import {
   parseLoginCatalog,
   personaSlug,
+  signInOriginFor,
   type LoginRecipe,
 } from "@witnessai/schema";
 import { sealLoginRecipe } from "@witnessai/schema/at-rest";
@@ -114,11 +115,15 @@ export async function persistStorageState(
   return key;
 }
 
-export async function sessionLooksStale(
+/**
+ * When a saved session has expired and the page is a sign-in page, the base URL to sign in on:
+ * the product's, or a tenant subdomain the app sent us to. Null when the session looks fine.
+ */
+export async function staleSessionSignInBase(
   page: Page,
   recipe: LoginRecipe,
   baseUrl: string,
-): Promise<boolean> {
+): Promise<string | null> {
   if (recipe.kind === "credentials" && recipe.successSelector) {
     const visible = await page
       .locator(recipe.successSelector)
@@ -126,22 +131,15 @@ export async function sessionLooksStale(
       .isVisible()
       .catch(() => false);
     if (visible) {
-      return false;
+      return null;
     }
   }
 
   const loginUrl = loginUrlOf(recipe, baseUrl);
   if (!loginUrl) {
-    return false;
+    return null;
   }
-
-  try {
-    const current = new URL(page.url());
-    const login = new URL(loginUrl);
-    return current.origin === login.origin && current.pathname === login.pathname;
-  } catch {
-    return /\/login\b/i.test(page.url());
-  }
+  return signInOriginFor(page.url(), loginUrl);
 }
 
 export function recipeFromUnknown(value: unknown): LoginRecipe | null {
@@ -245,14 +243,16 @@ async function submitLogin(
     }
   }
 
-  if (submitSelector?.trim()) {
-    throw new Error(`Could not find the sign-in button (${submitSelector})`);
-  }
-
+  // The named button may be worded differently on a tenant's own sign-in page; the form's
+  // submit button signs in either way.
   const submit = page.locator('button[type="submit"], input[type="submit"]').first();
   if (await submit.isVisible().catch(() => false)) {
     await clickLocator(page, submit, showCursor);
     return;
+  }
+
+  if (submitSelector?.trim()) {
+    throw new Error(`Could not find the sign-in button (${submitSelector})`);
   }
 
   await page.keyboard.press("Enter");

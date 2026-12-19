@@ -56,11 +56,13 @@ export {
   parseStructuredEnglish,
   parseStepLines,
   tryParseStructuredEnglish,
+  waitTarget,
 } from "./case-english";
-export { tourExportSchema, type TourExport, type TourStep } from "./tour";
 export {
   traceSchema,
   traceActionSchema,
+  targetBoxSchema,
+  type TargetBox,
   type Trace,
   type TraceAction,
   type TraceActionType,
@@ -117,6 +119,8 @@ export {
   catalogStorageKeys,
   personaSlug,
   resolveLoginPersona,
+  signInOriginFor,
+  tenantRetryUrl,
   type LoginRecipe,
   type LoginCatalog,
   type RedactedLoginRecipe,

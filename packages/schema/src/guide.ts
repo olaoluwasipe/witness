@@ -1,4 +1,5 @@
 import { isBranchStep, type CaseSpecStep } from "./case-spec";
+import { targetBoxSchema, type TargetBox } from "./trace";
 
 /**
  * Cases as docs: turn a run's steps into a how-to guide (one plain sentence and the screenshot
@@ -10,9 +11,40 @@ export type GuideRunStep = {
   stepId: string | null;
   ok: boolean;
   screenshot: string | null;
+  /** Step.box: where the target was on the screenshot, if known. */
+  box?: unknown;
 };
 
-export type GuideStep = { number: number; text: string; screenshot: string | null; runStepIndex: number };
+export type GuideStep = {
+  number: number;
+  text: string;
+  screenshot: string | null;
+  runStepIndex: number;
+  /** The highlight, as percentages of the screenshot, or null. */
+  highlight: GuideHighlight | null;
+};
+
+export type GuideHighlight = { left: number; top: number; width: number; height: number };
+
+/** A box as percentages of the screenshot, padded a little and kept on it; null when unusable. */
+export function guideHighlight(box: unknown): GuideHighlight | null {
+  const parsed = targetBoxSchema.safeParse(box);
+  if (!parsed.success) return null;
+  const b: TargetBox = parsed.data;
+  const pad = 6;
+  const left = Math.max(0, b.x - pad);
+  const top = Math.max(0, b.y - pad);
+  const right = Math.min(b.viewportWidth, b.x + b.width + pad);
+  const bottom = Math.min(b.viewportHeight, b.y + b.height + pad);
+  if (right <= left || bottom <= top) return null;
+  const pct = (value: number, of: number) => Math.round((value / of) * 10_000) / 100;
+  return {
+    left: pct(left, b.viewportWidth),
+    top: pct(top, b.viewportHeight),
+    width: pct(right - left, b.viewportWidth),
+    height: pct(bottom - top, b.viewportHeight),
+  };
+}
 
 function bold(value: string) {
   return `**${value.replace(/\*\*/g, "").trim()}**`;
@@ -87,7 +119,14 @@ export function guideFromRun(spec: { steps: CaseSpecStep[] }, runSteps: GuideRun
     seen.add(step.id);
     const text = guideSentence(step);
     if (text) {
-      guide.push({ number: guide.length + 1, text, screenshot: runStep.screenshot, runStepIndex: runStep.index });
+      guide.push({
+        number: guide.length + 1,
+        text,
+        screenshot: runStep.screenshot,
+        runStepIndex: runStep.index,
+        // Opening a page has nothing to point at.
+        highlight: step.intent === "navigate" ? null : guideHighlight(runStep.box),
+      });
     }
   }
   return guide;

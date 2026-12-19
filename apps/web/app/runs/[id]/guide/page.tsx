@@ -46,8 +46,22 @@ export default async function RunGuidePage({ params }: { params: Promise<{ id: s
                     dangerouslySetInnerHTML={{ __html: guideSentenceHtml(step.text) }}
                   />
                   {image ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={image} alt={`Step ${step.number}`} className="w-full rounded-lg border border-zinc-200" />
+                    <div className="relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={image} alt={`Step ${step.number}`} className="w-full rounded-lg border border-zinc-200" />
+                      {step.highlight ? (
+                        <span
+                          aria-hidden
+                          className="pointer-events-none absolute rounded-md border-[3px] border-orange-500 shadow-[0_0_0_4px_rgba(249,115,22,0.25)]"
+                          style={{
+                            left: `${step.highlight.left}%`,
+                            top: `${step.highlight.top}%`,
+                            width: `${step.highlight.width}%`,
+                            height: `${step.highlight.height}%`,
+                          }}
+                        />
+                      ) : null}
+                    </div>
                   ) : null}
                 </li>
               );

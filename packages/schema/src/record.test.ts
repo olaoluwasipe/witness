@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyRecordEvents, clickStep, opensOptionList, recordCommandSchema, recordedKind, recordedStepLabel, setStep, shouldReplaceLast, type RecordedElement } from "./record";
+import { applyRecordEvents, clickStep, isTextField, opensOptionList, recordCommandSchema, recordedKind, recordedStepLabel, setStep, shouldReplaceLast, type RecordedElement } from "./record";
 
 const el = (over: Partial<RecordedElement>): RecordedElement => ({
   tag: "div",
@@ -63,5 +63,13 @@ describe("recording", () => {
     expect(opensOptionList(el({ role: "listbox" }))).toBe(true);
     expect(opensOptionList(el({ tag: "select", role: "combobox" }))).toBe(false);
     expect(opensOptionList(el({ tag: "button", popup: "menu" }))).toBe(false);
+  });
+
+  it("lets you type into a filterable dropdown, but not a plain one", () => {
+    const el = (over: object) => ({ tag: "input", role: "combobox", inputType: "text", name: "Country", testId: null, ...over });
+    expect(isTextField(el({}))).toBe(true);
+    expect(opensOptionList(el({}))).toBe(true);
+    expect(isTextField(el({ tag: "div", inputType: null }))).toBe(false);
+    expect(isTextField(el({ inputType: "checkbox" }))).toBe(false);
   });
 });

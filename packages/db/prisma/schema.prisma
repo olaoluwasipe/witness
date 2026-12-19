@@ -278,6 +278,8 @@ model Step {
   error                String?
   /// Near matches on the page when the target was not found ([{ target, kind, score }]).
   suggestions          Json?
+  /// Where the step's target was on its screenshot ({ x, y, width, height, viewportWidth, viewportHeight }).
+  box                  Json?
   screenshotArtifactId String?
 
   @@index([runId])

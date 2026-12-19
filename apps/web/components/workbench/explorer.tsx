@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, type DragEvent, type ReactNode } from "react";
 import type { ProductCase, Run, Selection, Batch } from "./types";
 import {
   caseHealth,
@@ -15,6 +15,7 @@ import {
   stepLabel,
   stepMeta,
 } from "./helpers";
+import { useExclusiveOpen } from "@/components/use-exclusive-open";
 
 export function RunStatusDot({ status, detail }: { status: string | null; detail?: string }) {
   const label = detail ? `${runStatusLabel(status)} · ${detail}` : runStatusLabel(status);
@@ -73,7 +74,7 @@ export function CaseExplorerActions({
   /** Download every case as a Playwright test file; omitted when there are none. */
   exportHref?: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useExclusiveOpen("topbar");
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
