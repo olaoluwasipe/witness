@@ -73,6 +73,8 @@ export {
   rollupSuiteStatus,
   finalAttempts,
   passedOnRetry,
+  runHistory,
+  type RunHistoryPoint,
   RETRYABLE_RUN_STATUSES,
   MAX_SUITE_RETRIES,
   type RunStatus,
@@ -144,4 +146,5 @@ export {
 export { isSlackWebhookUrl, slackEscape, slackReason, slackSuiteMessage, type SlackSuiteInput } from "./slack";
 export * from "./record";
 export * from "./guide";
+export * from "./gif";
 export * from "./playwright-export";

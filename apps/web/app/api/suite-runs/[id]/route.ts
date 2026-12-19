@@ -40,7 +40,13 @@ export async function GET(
       const links: SuiteSummaryLinks = {};
       if (shareDays && isShareDays(shareDays)) {
         const statusByRun = new Map(loaded.runs.map((run) => [run.id, run.status]));
-        const runIds = [...serialized.failures.map((item) => item.runId), ...serialized.flaky.map((item) => item.runId)];
+        // `thumbnails=all`: a link and screenshot for every case, not only failed and flaky ones.
+        const everyCase = params.get("thumbnails") === "all" ? serialized.cases.map((item) => item.runId) : [];
+        const runIds = [
+          ...serialized.failures.map((item) => item.runId),
+          ...serialized.flaky.map((item) => item.runId),
+          ...everyCase,
+        ];
         for (const runId of new Set(runIds)) {
           const share = await createRunShare({
             runId,

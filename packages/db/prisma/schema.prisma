@@ -280,6 +280,9 @@ model Step {
   suggestions          Json?
   /// Where the step's target was on its screenshot ({ x, y, width, height, viewportWidth, viewportHeight }).
   box                  Json?
+  /// Where the step is in the run's video: milliseconds from the start, when the run has a video.
+  clipStartMs          Int?
+  clipEndMs            Int?
   screenshotArtifactId String?
 
   @@index([runId])

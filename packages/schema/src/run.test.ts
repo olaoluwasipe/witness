@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { finalAttempts, passedOnRetry, rollupSuiteStatus } from "./run";
+import { finalAttempts, passedOnRetry, rollupSuiteStatus, runHistory } from "./run";
 
 const run = (id: string, status: string, attempt = 1, retryOfId: string | null = null) => ({
   id,
@@ -42,5 +42,25 @@ describe("suite retries", () => {
     expect(passedOnRetry(run("a1", "passed"))).toBe(false);
     expect(passedOnRetry(run("a2", "failed", 2, "a1"))).toBe(false);
     expect(passedOnRetry({ status: "passed" })).toBe(false);
+  });
+});
+
+describe("runHistory", () => {
+  it("counts each retried run once, skips unfinished runs, and lists oldest first", () => {
+    const history = runHistory([
+      { id: "r4", status: "running", createdAt: "2026-12-04T00:00:00Z" },
+      { id: "r3b", status: "passed", createdAt: "2026-12-03T00:01:00Z", attempt: 2, retryOfId: "r3" },
+      { id: "r3", status: "failed", createdAt: "2026-12-03T00:00:00Z" },
+      { id: "r2", status: "error", createdAt: "2026-12-02T00:00:00Z" },
+      { id: "r1", status: "passed", createdAt: "2026-12-01T00:00:00Z" },
+      { id: "r0", status: "cancelled", createdAt: "2026-11-30T00:00:00Z" },
+    ]);
+    expect(history.points.map((point) => [point.id, point.flaky])).toEqual([
+      ["r1", false],
+      ["r2", false],
+      ["r3b", true],
+    ]);
+    expect(history).toMatchObject({ passed: 2, finished: 3, rate: 67 });
+    expect(runHistory([]).rate).toBeNull();
   });
 });

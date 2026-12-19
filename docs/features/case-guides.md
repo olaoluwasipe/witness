@@ -9,6 +9,8 @@ From the guide page:
 - **Print or save as PDF** — print styles drop the buttons and keep each step on one page.
 - **Download HTML** — one self-contained file with the screenshots inside, for a help centre, wiki, or email.
 - **Copy as Markdown** — the steps as a numbered list (no screenshots).
+- **Play clip** under a step — plays that step's part of the run video in place of the screenshot, looping, from just before the step until a moment after it.
+- **Save GIF** under a step, or **Save run as GIF** at the top — makes an animated GIF of the clip (10 frames a second, up to 960 px wide) or of the whole run (5 a second, 720 px, the first minute of a longer run), for a help article, a changelog, or a pull request. GIFs are made in your browser; nothing is stored.
 
 The guide uses the steps the run actually ran (its saved spec), so editing the case later doesn't change an old run's guide. A guide of a run that didn't pass stops before the failing step and says so.
 
@@ -21,13 +23,19 @@ Support and product people who want an up-to-date how-to without taking screensh
 1. Run a case until it passes.
 2. Click **Guide** above the run, then **Download HTML** or **Print or save as PDF**.
 
-API (viewers): `GET /api/runs/:id/guide?format=md` (Markdown) or `?format=html` (the self-contained file).
+API (viewers): `GET /api/runs/:id/guide?format=md` (Markdown) or `?format=html` (the self-contained file). `GET /api/runs/:id/video` streams the run's video from Witness's own address (with Range requests), which the clips and GIFs use; storage needs no CORS setup.
+
+Runs record where each step is in the video (`Step.clipStartMs`, `Step.clipEndMs`; migration `20261221090000_step_clip_times`). Older runs show no clip buttons.
 
 ## Checks
 
 `pnpm test` covers the wording (each step kind, secrets, kinds of click), following a run through a branch with a step retried, stopping at a failure, the Markdown, and HTML escaping. Checked on a seven-step form case with a secret password: seven sentences, seven screenshots embedded in a 220 KB HTML file, and the password nowhere in the page, the HTML, or the Markdown.
 
+Clips: on a MultiCRM run (open Companies, search, open Farmkart Foods Limited), the "Click Search" clip looped between 3.6 s and 5.2 s of the video; its GIF was 15 frames at 960×600 (591 KB), the whole run 20 frames at 720×450 (480 KB), and Chromium decoded both. `pnpm test` round-trips the GIF encoder through a decoder (exact colours on flat screens, still frames merged, a full LZW table).
+
 ## Known gaps
 
 - The wording is fixed English; there is no editing of a sentence before export.
 - Uses the run's screenshots as they are, including any test data shown on screen.
+- GIFs use one 256-colour palette for the whole clip: app screens look right, photos and gradients band. There is no MP4 or WebM clip download; the full run video is on the run.
+- The HTML download has screenshots only, no clips.

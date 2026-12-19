@@ -72,6 +72,8 @@ export const traceSchema = z.object({
   runId: z.string(),
   startedAt: z.string().datetime(),
   finishedAt: z.string().datetime(),
+  /** When the video began (the page opened): step timestamps minus this are times in the video. */
+  videoStartedAt: z.string().datetime().optional(),
   viewport: traceViewportSchema,
   baseUrl: z.string(),
   actions: z.array(traceActionSchema),

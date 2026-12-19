@@ -13,7 +13,13 @@ export type GuideRunStep = {
   screenshot: string | null;
   /** Step.box: where the target was on the screenshot, if known. */
   box?: unknown;
+  /** Step.clipStartMs / clipEndMs: where the step is in the run's video. */
+  clipStartMs?: number | null;
+  clipEndMs?: number | null;
 };
+
+/** A stretch of the run's video, in milliseconds from its start. */
+export type GuideClip = { startMs: number; endMs: number };
 
 export type GuideStep = {
   number: number;
@@ -22,7 +28,19 @@ export type GuideStep = {
   runStepIndex: number;
   /** The highlight, as percentages of the screenshot, or null. */
   highlight: GuideHighlight | null;
+  /** The step's part of the run's video, with a little before and after, or null. */
+  clip: GuideClip | null;
 };
+
+/**
+ * A step's clip: from just before it starts until a moment after it ends, so the clip shows what
+ * the step led to. At least a second long.
+ */
+export function guideClip(startMs: number | null | undefined, endMs: number | null | undefined): GuideClip | null {
+  if (typeof startMs !== "number" || typeof endMs !== "number" || endMs < startMs) return null;
+  const start = Math.max(0, startMs - 300);
+  return { startMs: start, endMs: Math.max(endMs + 700, start + 1_000) };
+}
 
 export type GuideHighlight = { left: number; top: number; width: number; height: number };
 
@@ -126,6 +144,7 @@ export function guideFromRun(spec: { steps: CaseSpecStep[] }, runSteps: GuideRun
         runStepIndex: runStep.index,
         // Opening a page has nothing to point at.
         highlight: step.intent === "navigate" ? null : guideHighlight(runStep.box),
+        clip: guideClip(runStep.clipStartMs, runStep.clipEndMs),
       });
     }
   }

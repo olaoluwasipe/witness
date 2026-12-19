@@ -29,25 +29,47 @@ export async function startScreencast(page: Page, runId: string) {
     const latestKey = screencastLatestKey(runId);
     const channel = screencastChannel(runId);
     let lastSent = 0;
+    // Chrome sends a frame only when the page changes, so a frame skipped for coming too soon may
+    // be the page's final look (a dropdown closing just after an option is picked). Keep the
+    // newest skipped frame and send it once the gap has passed.
+    let pending: string | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const send = (data: string) => {
+      lastSent = Date.now();
+      const jpeg = Buffer.from(data, "base64");
+      // Latest frame for viewers who connect mid-run; the publish streams to those watching.
+      void redis.set(latestKey, jpeg, "EX", 45).catch(() => undefined);
+      void redis.publish(channel, jpeg).catch(() => undefined);
+    };
 
     cdp.on("Page.screencastFrame", (event: ScreencastFrame) => {
       void cdp
         .send("Page.screencastFrameAck", { sessionId: event.sessionId })
         .catch(() => undefined);
 
-      const now = Date.now();
-      if (now - lastSent < MIN_FRAME_GAP_MS) {
+      const wait = MIN_FRAME_GAP_MS - (Date.now() - lastSent);
+      if (wait <= 0 && !timer) {
+        send(event.data);
         return;
       }
-      lastSent = now;
-
-      const jpeg = Buffer.from(event.data, "base64");
-      // Latest frame for viewers who connect mid-run; the publish streams to those watching.
-      void redis.set(latestKey, jpeg, "EX", 45).catch(() => undefined);
-      void redis.publish(channel, jpeg).catch(() => undefined);
+      pending = event.data;
+      timer ??= setTimeout(() => {
+        timer = null;
+        if (pending) {
+          const data = pending;
+          pending = null;
+          send(data);
+        }
+      }, Math.max(wait, 0));
     });
 
     return async () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      pending = null;
       await cdp.send("Page.stopScreencast").catch(() => undefined);
       await redis.del(latestKey).catch(() => undefined);
       // An empty message tells open streams the run's browser is gone.

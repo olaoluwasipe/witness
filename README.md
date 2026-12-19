@@ -63,10 +63,10 @@ Artifacts land in a private MinIO bucket (console `http://localhost:9032`, user 
 
 ```bash
 pnpm typecheck   # schema, web, worker
-pnpm test        # schema parser tests (Vitest)
+pnpm test        # schema tests (Vitest), API access check, worker matching tests
 ```
 
-CI (`.github/workflows/ci.yml`) runs both on every pull request and push to `main`.
+The worker's matching tests drive Chromium against small local pages; install it once with `pnpm --filter worker exec playwright install chromium`. CI (`.github/workflows/ci.yml`) runs both on every pull request and push to `main`.
 
 ## Suite runs (CI / local hook)
 

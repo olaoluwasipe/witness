@@ -209,7 +209,12 @@ async function pickVisible(page: Page, attempts: Attempt[]): Promise<{ locator: 
     if (!firstMatch) {
       continue;
     }
-    const last = lastUsed.get(page) ?? null;
+    let last = lastUsed.get(page) ?? null;
+    // After a navigation the remembered element belongs to the old page and can't be passed in.
+    if (last && !(await last.evaluate((el) => el.isConnected).catch(() => false))) {
+      lastUsed.delete(page);
+      last = null;
+    }
     const total = matches.reduce((sum, match) => sum + match.count, 0);
     if (total === 1) {
       return { locator: firstMatch.locator.first(), name: firstMatch.name };

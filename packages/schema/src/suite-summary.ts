@@ -9,6 +9,7 @@ export type SuiteSummaryInput = {
   webUrl: string;
   baseUrl?: string | null;
   cases: Array<{
+    runId?: string;
     externalId: string | null;
     title: string;
     status: string;
@@ -44,6 +45,9 @@ function thumbnail(links: SuiteSummaryLinks | undefined, runId: string | undefin
   }
   return `  <a href="${link.url}"><img src="${link.thumbnailUrl}" width="360" alt="${alt.replace(/"/g, "&quot;")}"></a>`;
 }
+
+/** The most screenshots the "every case" gallery shows, to keep the comment readable. */
+const MAX_GALLERY = 60;
 
 /** Hidden marker so a CI step can find and update its own comment instead of adding one per push. */
 export function suiteSummaryMarker(productId: string) {
@@ -127,6 +131,30 @@ export function suiteSummaryMarkdown(
       lines.push(`- ${caseName(item)}: passed on attempt ${item.attempts}${watchLink(options.links, item.runId)}`);
     }
     lines.push("");
+  }
+
+  const gallery = suite.cases.filter((item) => item.runId && options.links?.[item.runId]?.thumbnailUrl);
+  if (gallery.length > 0) {
+    // Three to a row; GitHub keeps the HTML table and links each screenshot to its run.
+    const cells = gallery.slice(0, MAX_GALLERY).map((item) => {
+      const link = options.links![item.runId!]!;
+      const html = (value: string) =>
+        value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      const alt = html(`${item.title}, ${item.status}`);
+      const name = html(item.title);
+      return `<td><a href="${link.url}"><img src="${link.thumbnailUrl}" width="240" alt="${alt}"></a><br><sub>${RESULT[item.status]?.split(" ")[0] ?? ""} ${name}</sub></td>`;
+    });
+    const rows: string[] = [];
+    for (let i = 0; i < cells.length; i += 3) rows.push(`<tr>${cells.slice(i, i + 3).join("")}</tr>`);
+    lines.push(
+      `<details><summary>Screens from every case (${gallery.length})</summary>`,
+      "",
+      `<table>${rows.join("")}</table>`,
+      ...(gallery.length > MAX_GALLERY ? ["", `${gallery.length - MAX_GALLERY} more in Witness.`] : []),
+      "",
+      "</details>",
+      "",
+    );
   }
 
   lines.push(

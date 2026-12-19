@@ -58,3 +58,24 @@ export function rollupSuiteStatus(statuses: string[]): RunStatus {
   }
   return "passed";
 }
+
+export type RunHistoryPoint = { id: string; status: string; createdAt: string; flaky: boolean };
+
+/**
+ * A case's run history for a pass-rate strip: final attempts only (a retried run counts once, as
+ * its last try), finished runs only, oldest first. `flaky` marks a pass that needed a retry.
+ */
+export function runHistory(runs: Array<AttemptLike & { status: string; createdAt: string; attempt?: number | null }>) {
+  const points: RunHistoryPoint[] = finalAttempts(runs)
+    .filter((run) => run.status === "passed" || run.status === "failed" || run.status === "error")
+    .map((run) => ({ id: run.id, status: run.status, createdAt: run.createdAt, flaky: passedOnRetry(run) }))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const passed = points.filter((point) => point.status === "passed").length;
+  return {
+    points,
+    passed,
+    finished: points.length,
+    /** Whole percent, or null before any run finished. */
+    rate: points.length > 0 ? Math.round((passed / points.length) * 100) : null,
+  };
+}

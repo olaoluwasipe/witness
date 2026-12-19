@@ -81,6 +81,25 @@ describe("suiteSummaryMarkdown", () => {
     expect(linked).toContain("passed on attempt 2 · [▶ watch](https://w.example/share/wsh_b)");
   });
 
+  it("shows a gallery of every case with a screenshot, three to a row", () => {
+    const cases = [
+      ...base.cases.map((item, i) => ({ ...item, runId: `r${i}` })),
+      { runId: "r3", externalId: null, title: "Pay <now> & go", status: "passed" },
+      { runId: "r4", externalId: null, title: "No link", status: "passed" },
+    ];
+    const links = Object.fromEntries(
+      ["r0", "r1", "r2", "r3"].map((id) => [id, { url: `https://w.example/share/${id}`, thumbnailUrl: `https://w.example/api/share/${id}/thumbnail` }]),
+    );
+    const out = suiteSummaryMarkdown({ ...base, cases }, { links });
+    expect(out).toContain("<details><summary>Screens from every case (4)</summary>");
+    expect(out.match(/<tr>/g)).toHaveLength(2);
+    expect(out).toContain(
+      '<td><a href="https://w.example/share/r3"><img src="https://w.example/api/share/r3/thumbnail" width="240" alt="Pay &lt;now&gt; &amp; go, passed"></a><br><sub>✅ Pay &lt;now&gt; &amp; go</sub></td>',
+    );
+    expect(out).toContain("<sub>❌ Broken | page</sub>");
+    expect(suiteSummaryMarkdown(base, {})).not.toContain("Screens from every case");
+  });
+
   it("says when the suite is still going", () => {
     expect(suiteSummaryMarkdown({ ...base, status: "running" })).toContain("⏳ running **Witness suite running**");
   });

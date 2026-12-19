@@ -170,6 +170,8 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
   let browserLease: BrowserLease | undefined;
   let context: BrowserContext | undefined;
   let page: Page | undefined;
+  // Playwright's video starts when the page opens.
+  let videoStartedAt: number | null = null;
   let closed = false;
   let stopScreencast: () => Promise<void> = async () => undefined;
   let cancelTimer: ReturnType<typeof setInterval> | undefined;
@@ -214,6 +216,7 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
       recordVideo: { dir: videoDir, size: target.viewport },
       ...(storedState ? { storageState: storedState } : {}),
     });
+    videoStartedAt = Date.now();
     page = await context.newPage();
     page.setDefaultTimeout(12_000);
     if (target.showCursor) {
@@ -517,6 +520,7 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
       runId,
       startedAt: startedAt.toISOString(),
       finishedAt: finishedAt.toISOString(),
+      ...(videoKey && videoStartedAt ? { videoStartedAt: new Date(videoStartedAt).toISOString() } : {}),
       viewport: target.viewport,
       baseUrl: target.baseUrl,
       actions,
@@ -532,6 +536,7 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
       actions,
       traceKey,
       videoKey,
+      videoStartedAt,
       status: stopped ? "cancelled" : failed ? "failed" : "passed",
       finishedAt,
       failingStepIndex: failed?.index ?? null,
@@ -892,7 +897,7 @@ export async function executeStep(
   }
 }
 
-async function executeExpect(
+export async function executeExpect(
   page: Page,
   expect: CaseSpec["expects"][number],
   target: TargetConfig,
@@ -930,8 +935,12 @@ async function assertCheck(
     for (const text of check.texts) {
       const needle = collapseSpace(text);
       // Any visible copy counts: a hidden one earlier in the page (a mobile layout, a template)
-      // shouldn't hide it.
-      const locator = page.getByText(needle, { exact: false }).filter({ visible: true }).first();
+      // shouldn't hide it. A dropdown showing the text as its chosen option counts too.
+      const locator = page
+        .getByText(needle, { exact: false })
+        .or(page.locator("select").filter({ has: page.locator("option:checked", { hasText: needle }) }))
+        .filter({ visible: true })
+        .first();
       await locator.waitFor({ state: "visible", ...(timeoutMs ? { timeout: timeoutMs } : {}) });
       await showInView(locator, target.pace);
     }
@@ -1229,11 +1238,22 @@ function actionTypeFor(intent: CaseSpecActionStep["intent"] | "branch"): TraceAc
   }
 }
 
+/** A step's place in the run's video, in milliseconds from its start. */
+function clipTimes(action: TraceAction, videoStartedAt: number | null) {
+  const started = Date.parse(action.timestamp);
+  if (videoStartedAt === null || Number.isNaN(started)) {
+    return {};
+  }
+  const clipStartMs = Math.max(0, Math.round(started - videoStartedAt));
+  return { clipStartMs, clipEndMs: clipStartMs + Math.max(0, Math.round(action.durationMs)) };
+}
+
 async function persistOutcome(input: {
   runId: string;
   actions: TraceAction[];
   traceKey: string;
   videoKey: string | null;
+  videoStartedAt: number | null;
   status: "passed" | "failed" | "cancelled";
   finishedAt: Date;
   failingStepIndex: number | null;
@@ -1274,6 +1294,7 @@ async function persistOutcome(input: {
         error: action.error,
         suggestions: action.suggestions ?? undefined,
         box: action.box ?? undefined,
+        ...clipTimes(action, input.videoKey ? input.videoStartedAt : null),
         screenshotArtifactId: action.screenshot
           ? (screenshotIds.get(action.screenshot) ?? null)
           : null,

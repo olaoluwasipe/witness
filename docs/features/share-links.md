@@ -6,7 +6,7 @@ A member can share a finished run with someone who has no Witness account. The l
 
 Witness stores only a hash of each link's token, like API tokens, so the full link is shown once. Missing, expired, and revoked links all return the same 404 page, so a link reveals nothing after it stops working. The page sets `noindex` and `no-referrer`. Video and screenshot URLs are signed for 2 hours, and the page signs fresh ones on every load.
 
-Suite runs can add links to their pull-request comment: `GET /api/suite-runs/{id}?format=markdown&share=7` creates a link for each failed and flaky run, adds a "watch" link, and embeds a screenshot through `/api/share/{token}/thumbnail`. That route redirects to a freshly signed URL, so the image keeps loading in old pull requests until the link expires. In CI, set `WITNESS_SHARE_DAYS` for `scripts/witness-suite.sh`.
+Suite runs can add links to their pull-request comment: `GET /api/suite-runs/{id}?format=markdown&share=7` creates a link for each failed and flaky run, adds a "watch" link, and embeds a screenshot through `/api/share/{token}/thumbnail`. That route redirects to a freshly signed URL, so the image keeps loading in old pull requests until the link expires. In CI, set `WITNESS_SHARE_DAYS` for `scripts/witness-suite.sh`. Add `&thumbnails=all` (`WITNESS_THUMBNAILS=all`) for a link and screenshot of every case, shown in a collapsed "Screens from every case" gallery, three to a row, up to 60. That makes one share link per case, so it's for private repositories.
 
 ## Who uses it
 

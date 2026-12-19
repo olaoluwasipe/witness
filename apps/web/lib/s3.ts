@@ -111,3 +111,16 @@ export async function getObjectBytes(key: string) {
   const bytes = await result.Body?.transformToByteArray();
   return { bytes: Buffer.from(bytes ?? []), contentType: result.ContentType ?? "image/png" };
 }
+
+/** Stream an object, or the part of it a Range header asks for (video players seek this way). */
+export async function getObjectStream(key: string, range: string | null) {
+  const result = await createS3().send(
+    new GetObjectCommand({ Bucket: s3Bucket(), Key: key, ...(range ? { Range: range } : {}) }),
+  );
+  return {
+    body: result.Body?.transformToWebStream() ?? null,
+    contentType: result.ContentType ?? "application/octet-stream",
+    contentLength: result.ContentLength ?? null,
+    contentRange: result.ContentRange ?? null,
+  };
+}

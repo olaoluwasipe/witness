@@ -34,5 +34,9 @@ jobs:
       - name: Typecheck (schema, web, worker)
         run: pnpm typecheck
 
-      - name: Test (schema parsers)
+      # The worker's matching tests drive Chromium against small local pages.
+      - name: Install Chromium
+        run: pnpm --filter worker exec playwright install --with-deps chromium
+
+      - name: Test (schema parsers, API access, worker matching)
         run: pnpm test

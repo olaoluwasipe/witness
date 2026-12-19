@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { guideSentenceHtml } from "@witnessai/schema";
 import { requireRun } from "@/lib/auth";
 import { guideImageUrls, loadRunGuide } from "@/lib/run-guide";
+import { StepClip } from "./guide-clip";
 import { GuideToolbar } from "./guide-toolbar";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ export default async function RunGuidePage({ params }: { params: Promise<{ id: s
   return (
     <main className="min-h-screen bg-white text-zinc-900">
       <div className="mx-auto max-w-3xl px-6 py-12">
-        <GuideToolbar runId={guide.runId} />
+        <GuideToolbar runId={guide.runId} title={guide.title} hasVideo={guide.hasVideo} />
         <h1 className="text-3xl font-semibold tracking-tight">{guide.title}</h1>
         {guide.product ? <p className="mt-1 text-zinc-500">{guide.product}</p> : null}
         {guide.partial ? (
@@ -39,30 +40,37 @@ export default async function RunGuidePage({ params }: { params: Promise<{ id: s
           <ol className="mt-10 list-decimal space-y-10 pl-6 marker:font-semibold marker:text-zinc-400">
             {guide.steps.map((step) => {
               const image = images.get(step.number);
+              const shot = image ? (
+                <div className="relative">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={image} alt={`Step ${step.number}`} className="w-full rounded-lg border border-zinc-200" />
+                  {step.highlight ? (
+                    <span
+                      aria-hidden
+                      className="pointer-events-none absolute rounded-md border-[3px] border-orange-500 shadow-[0_0_0_4px_rgba(249,115,22,0.25)]"
+                      style={{
+                        left: `${step.highlight.left}%`,
+                        top: `${step.highlight.top}%`,
+                        width: `${step.highlight.width}%`,
+                        height: `${step.highlight.height}%`,
+                      }}
+                    />
+                  ) : null}
+                </div>
+              ) : null;
               return (
                 <li key={step.number} className="break-inside-avoid">
                   <p
                     className="mb-3 text-lg [&_strong]:font-semibold"
                     dangerouslySetInnerHTML={{ __html: guideSentenceHtml(step.text) }}
                   />
-                  {image ? (
-                    <div className="relative">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={image} alt={`Step ${step.number}`} className="w-full rounded-lg border border-zinc-200" />
-                      {step.highlight ? (
-                        <span
-                          aria-hidden
-                          className="pointer-events-none absolute rounded-md border-[3px] border-orange-500 shadow-[0_0_0_4px_rgba(249,115,22,0.25)]"
-                          style={{
-                            left: `${step.highlight.left}%`,
-                            top: `${step.highlight.top}%`,
-                            width: `${step.highlight.width}%`,
-                            height: `${step.highlight.height}%`,
-                          }}
-                        />
-                      ) : null}
-                    </div>
-                  ) : null}
+                  {guide.hasVideo && step.clip ? (
+                    <StepClip runId={guide.runId} title={guide.title} number={step.number} clip={step.clip}>
+                      {shot}
+                    </StepClip>
+                  ) : (
+                    shot
+                  )}
                 </li>
               );
             })}

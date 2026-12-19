@@ -10,6 +10,8 @@ export type RunGuide = {
   finishedAt: Date | null;
   /** The run stopped before the end: the guide covers the steps before the failure. */
   partial: boolean;
+  /** The run has a video, so steps with clip times can be played and saved as GIFs. */
+  hasVideo: boolean;
   steps: Array<GuideStep & { screenshotKey: string | null }>;
 };
 
@@ -27,8 +29,8 @@ export async function loadRunGuide(runId: string): Promise<RunGuide | null> {
       specSnapshot: true,
       case: { select: { title: true, spec: true, target: { select: { name: true } } } },
       target: { select: { name: true } },
-      steps: { orderBy: { index: "asc" }, select: { index: true, intent: true, ok: true, screenshotArtifactId: true, box: true } },
-      artifacts: { where: { kind: "screenshot" }, select: { id: true, s3Key: true } },
+      steps: { orderBy: { index: "asc" }, select: { index: true, intent: true, ok: true, screenshotArtifactId: true, box: true, clipStartMs: true, clipEndMs: true } },
+      artifacts: { where: { kind: { in: ["screenshot", "video"] } }, select: { id: true, s3Key: true, kind: true } },
     },
   });
   const rawSpec = run?.specSnapshot ?? run?.case?.spec;
@@ -45,6 +47,8 @@ export async function loadRunGuide(runId: string): Promise<RunGuide | null> {
       ok: step.ok,
       screenshot: step.screenshotArtifactId,
       box: step.box,
+      clipStartMs: step.clipStartMs,
+      clipEndMs: step.clipEndMs,
     })),
   );
   return {
@@ -54,6 +58,7 @@ export async function loadRunGuide(runId: string): Promise<RunGuide | null> {
     status: run.status,
     finishedAt: run.finishedAt,
     partial: run.status !== "passed",
+    hasVideo: run.artifacts.some((artifact) => artifact.kind === "video"),
     steps: steps.map((step) => ({ ...step, screenshotKey: step.screenshot ? (keys.get(step.screenshot) ?? null) : null })),
   };
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { RunHistory } from "./run-history";
 import { parseViewportCatalog, type CasePrompt } from "@witnessai/schema";
 import { CaseForm, ensureStepIds } from "@/components/case-form";
 import type { Product, Selection, CaseDetail } from "./types";
@@ -19,6 +20,9 @@ export function CasePane({
   readOnly,
   onSaveCase,
   emptyState,
+  historyKey = "",
+  selectedRunId = null,
+  onOpenRun,
 }: {
   selection: Selection | null;
   product: Product | null;
@@ -34,6 +38,10 @@ export function CasePane({
   onSaveCase: () => void;
   /** Replaces the empty state when nothing is selected (first-run setup). */
   emptyState?: (fallback: React.ReactNode) => React.ReactNode;
+  /** For the run history: reloads it when this changes, marks the open run, opens one. */
+  historyKey?: string;
+  selectedRunId?: string | null;
+  onOpenRun?: (runId: string) => void;
 }) {
   const [parseError, setParseError] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
@@ -65,6 +73,9 @@ export function CasePane({
   if (selection?.kind === "new-case" || testCase) {
     return (
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+        {testCase && onOpenRun ? (
+          <RunHistory caseId={testCase.id} refreshKey={historyKey} selectedRunId={selectedRunId} onOpenRun={onOpenRun} />
+        ) : null}
         <section className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-semibold tracking-wider text-zinc-500 uppercase">

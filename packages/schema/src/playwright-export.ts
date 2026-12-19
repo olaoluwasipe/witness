@@ -50,11 +50,17 @@ const ROLE_KINDS: Partial<Record<TargetKind, string>> = {
   tab: "tab",
 };
 
-/** A locator expression (no `.first()`) for a target, the way Witness would look for it. */
-function locator(name: string, kind: TargetKind | undefined, ctx: Ctx): string {
+/**
+ * A locator expression (no `.first()`) for a target, the way Witness would look for it. `exact`
+ * is the source of the exactness flag: "exact" inside a `pick` factory, else whole-name off.
+ */
+function locator(name: string, kind: TargetKind | undefined, ctx: Ctx, exact: "exact" | null = null): string {
   const role = kind ? ROLE_KINDS[kind] : undefined;
+  const opt = exact ? `, { exact }` : "";
+  const nameOpt = exact ? `{ name: ${str(name)}, exact }` : `{ name: ${str(name)} }`;
+  const arg = exact ? `, exact` : "";
   if (role) {
-    return `page.getByRole(${str(role)}, { name: ${str(name)} })`;
+    return `page.getByRole(${str(role)}, ${nameOpt})`;
   }
   switch (kind) {
     case "input":
@@ -64,29 +70,29 @@ function locator(name: string, kind: TargetKind | undefined, ctx: Ctx): string {
     case "combobox":
     case "file":
       ctx.helpers.add("field");
-      return `field(page, ${str(name)})`;
+      return `field(page, ${str(name)}${arg})`;
     case "placeholder":
-      return `page.getByPlaceholder(${str(name)})`;
+      return `page.getByPlaceholder(${str(name)}${opt})`;
     case "label":
       return `page.getByText(${str(name)}, { exact: true })`;
     case "image":
-      return `page.getByAltText(${str(name)})`;
+      return `page.getByAltText(${str(name)}${opt})`;
     case "heading":
-      return `page.getByRole("heading", { name: ${str(name)} })`;
+      return `page.getByRole("heading", ${nameOpt})`;
     case "h1":
     case "h2":
     case "h3":
     case "h4":
     case "h5":
     case "h6":
-      return `page.getByRole("heading", { name: ${str(name)}, level: ${kind.slice(1)} })`;
+      return `page.getByRole("heading", { name: ${str(name)}, level: ${kind.slice(1)}${exact ? ", exact" : ""} })`;
     case "paragraph":
     case "code":
     case "text":
-      return `page.getByText(${str(name)})`;
+      return `page.getByText(${str(name)}${opt})`;
     default:
       ctx.helpers.add("find");
-      return `find(page, ${str(name)})`;
+      return `find(page, ${str(name)}${arg})`;
   }
 }
 
@@ -130,7 +136,10 @@ function condition(check: StepGuard, ctx: Ctx): string {
     case "visible_text":
       return check.texts
         .filter((text) => text.trim())
-        .map((text) => `(await page.getByText(${str(text)}).first().isVisible())`)
+        .map((text) => {
+          ctx.helpers.add("seen");
+          return `(await seen(page, ${str(text)}).isVisible())`;
+        })
         .join(" && ");
     case "field_or_text":
       ctx.helpers.add("shows");
@@ -153,11 +162,15 @@ function expectation(check: CaseSpec["expects"][number], ctx: Ctx): string[] {
     case "visible_text":
       return check.texts
         .filter((text) => text.trim())
-        .map((text) => `await expect(page.getByText(${str(text)}).first()).toBeVisible();`);
+        .map((text) => {
+          ctx.helpers.add("seen");
+          return `await expect(seen(page, ${str(text)})).toBeVisible();`;
+        });
     case "field_or_text":
       ctx.helpers.add("shows");
+      ctx.helpers.add("pick");
       return [
-        `await expect.poll(() => shows(${locator(check.target, undefined, ctx)}.first(), ${str(check.value)})).toBe(true);`,
+        `await expect.poll(async () => shows(await pick(page, (exact) => ${locator(check.target, undefined, ctx, "exact")}), ${str(check.value)})).toBe(true);`,
       ];
     case "url":
       ctx.helpers.add("urlMatches");
@@ -180,7 +193,10 @@ function expectation(check: CaseSpec["expects"][number], ctx: Ctx): string[] {
 function actionLines(step: CaseSpecActionStep, ctx: Ctx): string[] {
   const target = step.target?.trim() ?? "";
   const value = step.value ?? "";
-  const at = () => `${locator(target, stepKind(step), ctx)}.first()`;
+  const at = () => {
+    ctx.helpers.add("pick");
+    return `(await pick(page, (exact) => ${locator(target, stepKind(step), ctx, "exact")}))`;
+  };
   switch (step.intent) {
     case "navigate":
       return [`await page.goto(${str(step.route?.trim() || "/")});`];
@@ -204,9 +220,13 @@ function actionLines(step: CaseSpecActionStep, ctx: Ctx): string[] {
       return [`await choose(page, ${at()}, ${str(value)});`];
     case "click":
       if (!target) return [`// Skipped: "click" with no target.`];
-      return [`await ${at()}.click();`];
+      ctx.helpers.add("click");
+      return [`await click(page, ${at()});`];
     case "submit":
-      if (target) return [`await ${at()}.click();`];
+      if (target) {
+        ctx.helpers.add("click");
+        return [`await click(page, ${at()});`];
+      }
       ctx.helpers.add("submit");
       return [`await submit(page);`];
     case "wait": {
@@ -221,7 +241,8 @@ function actionLines(step: CaseSpecActionStep, ctx: Ctx): string[] {
         return [`await expect.poll(() => shows(${at()}, ${str(value)})).toBe(true);`];
       }
       if (target || value) {
-        return [`await expect(${target ? at() : `page.getByText(${str(value)}).first()`}).toBeVisible();`];
+        if (!target) ctx.helpers.add("seen");
+        return [`await expect(${target ? at() : `seen(page, ${str(value)})`}).toBeVisible();`];
       }
       return [`// Skipped: "assert" with nothing to check.`];
   }
@@ -308,22 +329,82 @@ function byNameOrSelector(page: Page, value: string): Locator {
 function loginField(page: Page, selector: string | undefined, names: RegExp): Locator {
   return (selector ? byNameOrSelector(page, selector) : page.getByLabel(names).or(page.getByPlaceholder(names))).first();
 }`,
+  pick: `const lastUsed = new WeakMap<Page, ElementHandle>();
+
+/**
+ * The element to use, the way Witness picks it: visible ones only, whole-name matches before
+ * partial ones, and among several the one nearest the element the last step used ("Search" right
+ * after filling a search field is that form's button). On a fresh page, one in the main content.
+ */
+async function pick(page: Page, make: (exact: boolean) => Locator): Promise<Locator> {
+  await make(false).filter({ visible: true }).first().waitFor().catch(() => undefined);
+  for (const exact of [true, false]) {
+    const matches = make(exact).filter({ visible: true });
+    const count = await matches.count();
+    if (count === 0) continue;
+    let index = 0;
+    if (count > 1) {
+      let last = lastUsed.get(page) ?? null;
+      if (last && !(await last.evaluate((el) => el.isConnected).catch(() => false))) last = null;
+      const scores = await matches.evaluateAll((els, last) => {
+        const depth = (n: Node | null) => {
+          let d = 0;
+          for (; n && n.parentNode; n = n.parentNode) d++;
+          return d;
+        };
+        if (!last) return els.map((el) => (el.closest("main, [role=main]") ? 1 : 0));
+        const up = new Set<Node>();
+        for (let n: Node | null = last; n; n = n.parentNode) up.add(n);
+        return els.map((el) => {
+          let n: Node | null = el;
+          while (n && !up.has(n)) n = n.parentNode;
+          return n ? depth(n) : 0;
+        });
+      }, last);
+      index = scores.indexOf(Math.max(...scores));
+    }
+    const chosen = matches.nth(index);
+    const handle = await chosen.elementHandle().catch(() => null);
+    if (handle) lastUsed.set(page, handle);
+    return chosen;
+  }
+  return make(false).first();
+}`,
+  click: `/** Click, and if that starts a navigation, wait for the new page before the next step. */
+async function click(page: Page, target: Locator) {
+  let navigated = false;
+  const onNavigate = (frame: Frame) => {
+    if (frame === page.mainFrame()) navigated = true;
+  };
+  page.on("framenavigated", onNavigate);
+  try {
+    await target.click();
+    for (const until = Date.now() + 400; !navigated && Date.now() < until; ) await page.waitForTimeout(50);
+  } finally {
+    page.off("framenavigated", onNavigate);
+  }
+  if (navigated) await page.waitForLoadState("domcontentloaded").catch(() => undefined);
+}`,
   find: `/** Find something the way Witness does: test id, then role, label, placeholder, then text. */
-function find(page: Page, name: string): Locator {
+function find(page: Page, name: string, exact = false): Locator {
   return page
     .getByTestId(name)
-    .or(page.getByRole("button", { name }))
-    .or(page.getByRole("link", { name }))
-    .or(page.getByLabel(name))
-    .or(page.getByPlaceholder(name))
-    .or(page.getByText(name));
+    .or(page.getByRole("button", { name, exact }))
+    .or(page.getByRole("link", { name, exact }))
+    .or(page.getByLabel(name, { exact }))
+    .or(page.getByPlaceholder(name, { exact }))
+    .or(page.getByText(name, { exact }));
 }`,
-  field: `/** A form field by its label, placeholder, or test id. */
-function field(page: Page, name: string): Locator {
+  field: `const FILLABLE =
+  'input:not([type="hidden"]), textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"]';
+
+/** A form field by its label, placeholder, or test id. A link or button with that label isn't a field. */
+function field(page: Page, name: string, exact = false): Locator {
   return page
-    .getByLabel(name)
-    .or(page.getByPlaceholder(name))
-    .or(page.getByRole("textbox", { name }))
+    .getByLabel(name, { exact })
+    .and(page.locator(FILLABLE))
+    .or(page.getByPlaceholder(name, { exact }))
+    .or(page.getByRole("textbox", { name, exact }))
     .or(page.getByTestId(name));
 }`,
   choose: `/** Pick an option in a native <select> or a custom dropdown. */
@@ -352,6 +433,14 @@ async function submit(page: Page) {
   const button = page.locator('button[type="submit"], input[type="submit"]').first();
   if (await button.isVisible().catch(() => false)) await button.click();
   else await page.keyboard.press("Enter");
+}`,
+  seen: `/** Text as Witness checks it: any visible copy, or a dropdown showing it as its chosen option. */
+function seen(page: Page, text: string): Locator {
+  return page
+    .getByText(text)
+    .or(page.locator("select").filter({ has: page.locator("option:checked", { hasText: text }) }))
+    .filter({ visible: true })
+    .first();
 }`,
   shows: `/** A field holds the value, or an element's text contains it. */
 async function shows(target: Locator, value: string) {
@@ -527,6 +616,8 @@ export function playwrightSpec(input: PlaywrightExportInput): string {
     "expect",
     ...(ctx.devices.size > 0 ? ["devices"] : []),
     ...(ctx.helpers.has("signIn") ? ["type Browser", "type BrowserContext"] : []),
+    ...(ctx.helpers.has("pick") ? ["type ElementHandle"] : []),
+    ...(ctx.helpers.has("click") ? ["type Frame"] : []),
     ...(ctx.helpers.size > 0 ? ["type Locator", "type Page"] : []),
   ];
   const helpers = Object.keys(HELPERS)

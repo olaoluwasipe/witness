@@ -8,7 +8,8 @@
 # WITNESS_TIMEOUT (seconds, default 900), WITNESS_SUMMARY (file, default witness-summary.md),
 # WITNESS_SHARE_DAYS (1, 7, or 30: add a "watch" link and screenshot for each failed or flaky
 # case; anyone with the comment can open those runs until the links expire, so leave it unset
-# on public repositories).
+# on public repositories). WITNESS_THUMBNAILS=all (with WITNESS_SHARE_DAYS): a screenshot of
+# every case, in a collapsed gallery.
 # Exit: 0 passed, 1 failed or stopped, 2 could not run or timed out.
 # Needs curl and jq (both on GitHub-hosted runners).
 set -euo pipefail
@@ -21,6 +22,7 @@ summary="${WITNESS_SUMMARY:-witness-summary.md}"
 timeout="${WITNESS_TIMEOUT:-900}"
 summary_query="format=markdown"
 [[ -n "${WITNESS_SHARE_DAYS:-}" ]] && summary_query+="&share=${WITNESS_SHARE_DAYS}"
+[[ -n "${WITNESS_SHARE_DAYS:-}" && "${WITNESS_THUMBNAILS:-}" == "all" ]] && summary_query+="&thumbnails=all"
 
 auth=()
 if [[ -n "${WITNESS_TOKEN:-}" ]]; then

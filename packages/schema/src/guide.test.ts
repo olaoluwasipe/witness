@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guideFromRun, guideHighlight, guideMarkdown, guideSentence, guideSentenceHtml } from "./guide";
+import { guideClip, guideFromRun, guideHighlight, guideMarkdown, guideSentence, guideSentenceHtml } from "./guide";
 import type { CaseSpecStep } from "./case-spec";
 
 const steps: CaseSpecStep[] = [
@@ -68,5 +68,14 @@ describe("guide", () => {
       ],
     );
     expect(guide.map((step) => step.highlight)).toEqual([null, { left: 9.4, top: 38.8, width: 20, height: 10 }]);
+  });
+});
+
+describe("guideClip", () => {
+  it("pads a step's video times and keeps clips at least a second long", () => {
+    expect(guideClip(5_000, 7_000)).toEqual({ startMs: 4_700, endMs: 7_700 });
+    expect(guideClip(100, 150)).toEqual({ startMs: 0, endMs: 1_000 });
+    expect(guideClip(null, 2_000)).toBeNull();
+    expect(guideClip(3_000, 1_000)).toBeNull();
   });
 });

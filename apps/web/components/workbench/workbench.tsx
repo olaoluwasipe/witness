@@ -1232,6 +1232,11 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
                 folders={productFolders}
                 readOnly={!canEdit}
                 onSaveCase={() => void saveCase()}
+                historyKey={`${loadedCases.find((entry) => entry.id === selectedCase?.id)?.runs[0]?.id ?? ""}|${run?.id ?? ""}:${run?.status ?? ""}`}
+                selectedRunId={selectedRunId}
+                onOpenRun={(runId) => {
+                  if (selectedCase) setSelection({ kind: "run", caseId: selectedCase.id, runId });
+                }}
                 emptyState={
                   product && facets
                     ? (fallback) => (

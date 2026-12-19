@@ -30,17 +30,17 @@ describe("playwright export", () => {
   const out = playwrightSpec({ product: "Acme", baseUrl: "https://staging.acme.test", cases: [{ title: spec.title, spec }] });
 
   it("writes runnable steps with Witness-style locators", () => {
-    expect(out).toContain('import { test, expect, type Locator, type Page } from "@playwright/test";');
+    expect(out).toContain('import { test, expect, type ElementHandle, type Frame, type Locator, type Page } from "@playwright/test";');
     expect(out).toContain('const BASE_URL = process.env.BASE_URL ?? "https://staging.acme.test";\n\ntest.use({ baseURL: BASE_URL, viewport: { width: 1440, height: 900 } });');
     expect(out).toContain('await page.goto("/");');
-    expect(out).toContain('await field(page, "Full name").first().fill("Ada \\"Countess\\" Lovelace");');
-    expect(out).toContain('await choose(page, field(page, "Team size").first(), "11-50");');
-    expect(out).toContain('if ((await page.getByText("Cookie banner").first().isVisible())) {\n    await page.getByRole("button", { name: "Accept" }).first().click();\n  }');
-    expect(out).toContain('if (!(urlMatches(page.url(), "/done", "contains"))) {\n    await find(page, "Request demo").first().click();');
+    expect(out).toContain('await (await pick(page, (exact) => field(page, "Full name", exact))).fill("Ada \\"Countess\\" Lovelace");');
+    expect(out).toContain('await choose(page, (await pick(page, (exact) => field(page, "Team size", exact))), "11-50");');
+    expect(out).toContain('if ((await seen(page, "Cookie banner").isVisible())) {\n    await click(page, (await pick(page, (exact) => page.getByRole("button", { name: "Accept", exact }))));\n  }');
+    expect(out).toContain('if (!(urlMatches(page.url(), "/done", "contains"))) {\n    await click(page, (await pick(page, (exact) => find(page, "Request demo", exact))));');
     expect(out).toContain("await page.waitForTimeout(500);");
     expect(out).toContain('await upload(page, "Attach invoice", "files/invoice.pdf");');
     expect(out).toContain("// Uploads expect these in ./files: invoice.pdf");
-    expect(out).toContain('await expect(find(page, "Thanks").first()).toBeVisible();');
+    expect(out).toContain('await expect((await pick(page, (exact) => find(page, "Thanks", exact)))).toBeVisible();');
   });
 
   it("keeps secrets out of the file and notes what the run assumes", () => {
