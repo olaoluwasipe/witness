@@ -7,7 +7,7 @@ The What step row only shows fields that intent actually runs:
 | Intent | Fields |
 | --- | --- |
 | navigate | route |
-| click, submit | kind (`as`) + target |
+| click, hover, submit | kind (`as`) + target. `hover` rests the pointer on the target (menus that open on hover); write it as `hover Products`, `hover over Products`, or `point to Products` |
 | set, choose | kind + target + value (file picker when kind is file) |
 | wait | timeout (ms) **or** until visible (kind + target) |
 | assert | **text on page**, **field equals**, or **element exists** |

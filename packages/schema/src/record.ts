@@ -34,6 +34,8 @@ export const recordCommandSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("click"), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
   /** Record "this text is shown" at a point instead of clicking it. */
   z.object({ type: z.literal("check"), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
+  /** Rest the pointer on the element at a point (menus that open on hover) and record it. */
+  z.object({ type: z.literal("hover"), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
   z.object({ type: z.literal("type"), text: z.string().min(1).max(500) }),
   z.object({ type: z.literal("press"), key: z.enum(RECORD_KEYS) }),
   /** Pick an option of the select the last click opened. */
@@ -152,8 +154,13 @@ export function setStep(element: RecordedElement, target: string, value: string)
  * Typing more into the field the last step set replaces that step rather than adding one, so
  * "a", "ab", "abc" become one `set … to abc`.
  */
+/**
+ * Whether `next` takes the place of the last recorded step: more typing into the same field, or a
+ * pick from a filterable dropdown after typing into it to filter (choosing types what it needs).
+ */
 export function shouldReplaceLast(last: CasePromptActionStep | undefined, next: CasePromptActionStep) {
-  return Boolean(last && next.intent === "set" && last.intent === "set" && last.target === next.target);
+  if (!last || last.intent !== "set" || last.target !== next.target) return false;
+  return next.intent === "set" || next.intent === "choose";
 }
 
 /** Apply events to the recorded steps (the workbench's view of the recording). */
@@ -163,7 +170,8 @@ export function applyRecordEvents(steps: CasePromptActionStep[], events: RecordE
     if (event.kind === "step") {
       next.push(event.step);
     } else if (event.kind === "replace") {
-      // The worker only replaces typing into the same field; if that step was deleted, add it back.
+      // The worker only replaces typing into the same field (or a pick after filtering it); if that
+      // step was deleted, add it back.
       if (shouldReplaceLast(next[next.length - 1], event.step)) {
         next[next.length - 1] = event.step;
       } else {
@@ -182,6 +190,8 @@ export function recordedStepLabel(step: CasePromptActionStep) {
       return `Open ${step.route ?? "/"}`;
     case "click":
       return `Click ${step.target}${as}`;
+    case "hover":
+      return `Hover over ${step.target}${as}`;
     case "set":
       if (step.as === "file") return `Upload ${step.value} to ${step.target}`;
       return `Set ${step.target} to ${step.secret ? "••••" : step.value}`;

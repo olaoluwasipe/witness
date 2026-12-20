@@ -101,7 +101,7 @@ export function Recorder({
   const [frame, setFrame] = useState<string | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [url, setUrl] = useState<string | null>(null);
-  const [mode, setMode] = useState<"click" | "check">("click");
+  const [mode, setMode] = useState<"click" | "check" | "hover">("click");
   const [options, setOptions] = useState<{ target: string; options: string[] } | null>(null);
   const [files, setFiles] = useState<{ target: string; files: string[] } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -196,11 +196,17 @@ export function Recorder({
     }
     let cancelled = false;
     async function poll() {
-      const response = await fetch(`/api/recordings/${sessionId}?after=${nextEvent.current}`, { cache: "no-store" });
+      // A slow response can overlap the next poll (or the next effect's); events are applied only
+      // by the response that starts where the last one ended, so none is applied twice.
+      const after = nextEvent.current;
+      const response = await fetch(`/api/recordings/${sessionId}?after=${after}`, { cache: "no-store" });
       if (!response.ok || cancelled) {
         return;
       }
       const data = (await response.json()) as { events: RecordEvent[]; next: number; ended: boolean };
+      if (cancelled || nextEvent.current !== after) {
+        return;
+      }
       nextEvent.current = data.next;
       if (data.events.length > 0) {
         setItems((current) => applyEvents(current, data.events));
@@ -271,7 +277,7 @@ export function Recorder({
     setOptions(null);
     frameRef.current?.focus();
     send({ type: mode, ...pointAt(event) });
-    if (mode === "check") {
+    if (mode !== "click") {
       setMode("click");
     }
   }
@@ -376,7 +382,8 @@ export function Recorder({
           >
             <p className="text-xs leading-relaxed text-zinc-400">
               Witness opens {product.name} in a browser. Click and type in the page as you would; each action becomes a
-              step. Use <span className="text-zinc-200">Check text</span> to add what should be shown.
+              step. Use <span className="text-zinc-200">Check text</span> to add what should be shown, and{" "}
+              <span className="text-zinc-200">Hover</span> for menus that open when the pointer rests on them.
             </p>
             {base ? (
               <label className="flex flex-col gap-1 text-[11px] text-zinc-500">
@@ -447,6 +454,14 @@ export function Recorder({
                 >
                   Check text
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("hover")}
+                  title="Click a menu that opens on hover: the pointer rests on it and the step is recorded"
+                  className={`rounded-md px-2 py-1 text-[11px] ${mode === "hover" ? "bg-sky-500/20 text-sky-200" : "text-zinc-400 hover:text-zinc-100"}`}
+                >
+                  Hover
+                </button>
                 <form
                   className="ml-auto flex items-center gap-1"
                   onSubmit={(event) => {
@@ -489,7 +504,7 @@ export function Recorder({
                     alt="Recording browser"
                     draggable={false}
                     onClick={onFrameClick}
-                    className={`block w-full select-none ${mode === "check" ? "cursor-help" : "cursor-pointer"}`}
+                    className={`block w-full select-none ${mode === "check" ? "cursor-help" : mode === "hover" ? "cursor-crosshair" : "cursor-pointer"}`}
                   />
                 ) : (
                   <p className="p-6 text-xs text-zinc-500">{phase === "ended" ? "The browser has closed." : "Opening the browser…"}</p>

@@ -115,6 +115,9 @@ model Target {
   /// Slack incoming webhook for CI suite results, sealed at rest (DATA_ENCRYPTION_KEY). Null: off.
   slackWebhook       String?
   slackNotify        SlackNotify @default(failures)
+  /// Days to keep finished runs' videos, screenshots, and Playwright traces; null keeps them for
+  /// good. A case's newest runs keep theirs regardless (KEEP_NEWEST_RUN_FILES).
+  keepRunFilesDays   Int?        @default(30)
   createdAt          DateTime    @default(now())
   updatedAt          DateTime    @updatedAt
   cases              Case[]
@@ -221,6 +224,9 @@ model Case {
   severity          String?
   category          String?
   searchText        String     @default("")
+  /// Guide sentences people rewrote, by case step id ({ "s2": "Type your name." }). A step
+  /// without one uses the generated sentence.
+  guideText         Json?
   createdAt         DateTime   @default(now())
   updatedAt         DateTime   @updatedAt
   runs              Run[]
@@ -251,6 +257,8 @@ model Run {
   networkFailures  Json?
   specSnapshot     Json?
   baseUrlOverride  String?
+  /// When the run's video and screenshots were deleted under the product's keep-files setting.
+  filesRemovedAt   DateTime?
   startedAt        DateTime?
   finishedAt       DateTime?
   createdAt        DateTime   @default(now())

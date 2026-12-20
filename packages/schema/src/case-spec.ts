@@ -84,7 +84,7 @@ export type StepGuard = z.infer<typeof stepGuardSchema>;
 
 export const caseSpecActionStepSchema = z.object({
   id: z.string(),
-  intent: z.enum(["navigate", "choose", "set", "submit", "click", "assert", "wait"]),
+  intent: z.enum(["navigate", "choose", "set", "submit", "click", "hover", "assert", "wait"]),
   route: z.string().optional(),
   target: z.string().optional(),
   value: z.string().optional(),

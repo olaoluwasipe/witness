@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { guideSentenceHtml } from "@witnessai/schema";
-import { requireRun } from "@/lib/auth";
+import { capabilities, requireRun } from "@/lib/auth";
 import { guideImageUrls, loadRunGuide } from "@/lib/run-guide";
 import { StepClip } from "./guide-clip";
+import { GuideSentence } from "./guide-sentence";
 import { GuideToolbar } from "./guide-toolbar";
 
 export const dynamic = "force-dynamic";
@@ -22,16 +22,27 @@ export default async function RunGuidePage({ params }: { params: Promise<{ id: s
     notFound();
   }
   const images = await guideImageUrls(guide);
+  const canEdit = capabilities(access.role).canEdit;
 
   return (
     <main className="min-h-screen bg-white text-zinc-900">
       <div className="mx-auto max-w-3xl px-6 py-12">
-        <GuideToolbar runId={guide.runId} title={guide.title} hasVideo={guide.hasVideo} />
+        <GuideToolbar
+          runId={guide.runId}
+          title={guide.title}
+          hasVideo={guide.hasVideo}
+          clips={guide.steps.flatMap((step) => (step.clip ? [{ number: step.number, clip: step.clip }] : []))}
+        />
         <h1 className="text-3xl font-semibold tracking-tight">{guide.title}</h1>
         {guide.product ? <p className="mt-1 text-zinc-500">{guide.product}</p> : null}
         {guide.partial ? (
           <p className="mt-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800 print:hidden">
             This run didn&apos;t pass, so the guide stops before the step that failed. Make the guide from a passing run.
+          </p>
+        ) : null}
+        {guide.filesRemoved ? (
+          <p className="mt-4 rounded-md bg-zinc-100 px-3 py-2 text-sm text-zinc-600 print:hidden">
+            This run&apos;s screenshots and video were removed after the product&apos;s keep period. Run the case again for a guide with pictures.
           </p>
         ) : null}
         {guide.steps.length === 0 ? (
@@ -60,9 +71,12 @@ export default async function RunGuidePage({ params }: { params: Promise<{ id: s
               ) : null;
               return (
                 <li key={step.number} className="break-inside-avoid">
-                  <p
-                    className="mb-3 text-lg [&_strong]:font-semibold"
-                    dangerouslySetInnerHTML={{ __html: guideSentenceHtml(step.text) }}
+                  <GuideSentence
+                    caseId={guide.caseId}
+                    stepId={step.stepId}
+                    text={step.text}
+                    edited={step.edited}
+                    canEdit={canEdit}
                   />
                   {guide.hasVideo && step.clip ? (
                     <StepClip runId={guide.runId} title={guide.title} number={step.number} clip={step.clip}>

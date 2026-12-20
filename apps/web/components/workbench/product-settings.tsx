@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DEVICE_PRESETS, VIEWPORT_KINDS, customViewportItem, parseViewportCatalog, viewportSlug, type RedactedLoginCatalog, type ViewportCatalog, type ViewportItem, type ViewportKind } from "@witnessai/schema";
+import { RUN_FILE_DAYS, DEVICE_PRESETS, VIEWPORT_KINDS, customViewportItem, parseViewportCatalog, viewportSlug, type RedactedLoginCatalog, type ViewportCatalog, type ViewportItem, type ViewportKind } from "@witnessai/schema";
 import type { Product } from "./types";
 import { useExclusiveOpen } from "@/components/use-exclusive-open";
 
@@ -50,6 +50,68 @@ export function CursorToggle({
       Cursor
       <span className={`setting-value ml-2 ${on ? "text-emerald-400" : "text-zinc-500"}`}>{on ? "On" : "Off"}</span>
     </button>
+  );
+}
+
+/**
+ * How long finished runs keep their videos and screenshots (admins). A case's newest runs keep
+ * theirs regardless; statuses, steps, and history stay either way.
+ */
+export function RunFilesSetting({
+  product,
+  busy,
+  onSaved,
+  onError,
+}: {
+  product: Product;
+  busy: boolean;
+  onSaved: (product: Product) => void;
+  onError: (message: string | null) => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const value = product.keepRunFilesDays === undefined ? 30 : product.keepRunFilesDays;
+
+  async function save(next: number | null) {
+    setSaving(true);
+    onError(null);
+    try {
+      const response = await fetch(`/api/targets/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keepRunFilesDays: next }),
+      });
+      const data = (await response.json()) as Product & { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error ?? "Could not save");
+      }
+      onSaved(data);
+    } catch (err: unknown) {
+      onError(err instanceof Error ? err.message : "Could not save");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <label
+      className="flex items-center justify-between gap-3 rounded-md px-3 py-1 text-xs text-zinc-400"
+      title="Older runs lose their video and screenshots; each case's 5 newest runs keep theirs. Results and history stay."
+    >
+      Keep run videos
+      <select
+        value={value === null ? "forever" : String(value)}
+        disabled={busy || saving}
+        onChange={(event) => void save(event.target.value === "forever" ? null : Number(event.target.value))}
+        className="rounded border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-xs text-zinc-200 disabled:opacity-40"
+      >
+        {RUN_FILE_DAYS.map((days) => (
+          <option key={days} value={days}>
+            {days === 365 ? "1 year" : `${days} days`}
+          </option>
+        ))}
+        <option value="forever">Forever</option>
+      </select>
+    </label>
   );
 }
 

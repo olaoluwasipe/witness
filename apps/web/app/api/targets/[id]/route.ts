@@ -6,6 +6,7 @@ import {
   mergeViewportCatalog,
   parseViewportCatalog,
   redactLoginCatalog,
+  RUN_FILE_DAYS,
 } from "@witnessai/schema";
 import { sealLoginCatalog } from "@witnessai/schema/at-rest";
 import { z, ZodError } from "zod";
@@ -28,6 +29,12 @@ const patchTargetSchema = z.object({
   /** Slack incoming webhook for CI suite results; null or "" turns alerts off. Admins only. */
   slackWebhook: z.string().trim().max(500).nullable().optional(),
   slackNotify: z.enum(["failures", "all"]).optional(),
+  /** Days to keep finished runs' videos and screenshots; null keeps them. Admins only. */
+  keepRunFilesDays: z
+    .number()
+    .refine((days) => (RUN_FILE_DAYS as readonly number[]).includes(days), `Keep files for ${RUN_FILE_DAYS.join(", ")} days, or null`)
+    .nullable()
+    .optional(),
 });
 
 export async function GET(
@@ -69,7 +76,8 @@ export async function PATCH(
       return NextResponse.json(saved);
     }
     const slackChange = body.slackWebhook !== undefined || body.slackNotify !== undefined;
-    if ((body.name || body.baseUrl || slackChange) && !capabilities(access.role).canManage) {
+    const keepChange = body.keepRunFilesDays !== undefined;
+    if ((body.name || body.baseUrl || slackChange || keepChange) && !capabilities(access.role).canManage) {
       throw new AccessError(403, "You do not have permission to do that");
     }
     const data: {
@@ -77,6 +85,7 @@ export async function PATCH(
       baseUrl?: string;
       loginRecipe?: ReturnType<typeof mergeLoginCatalog>;
       showCursor?: boolean;
+      keepRunFilesDays?: number | null;
       viewport?: ReturnType<typeof mergeViewportCatalog>;
       folderOrder?: string[];
       slackWebhook?: string | null;
@@ -114,6 +123,9 @@ export async function PATCH(
     }
     if (body.showCursor !== undefined) {
       data.showCursor = body.showCursor;
+    }
+    if (keepChange) {
+      data.keepRunFilesDays = body.keepRunFilesDays ?? null;
     }
     if (body.viewport !== undefined) {
       data.viewport = mergeViewportCatalog(existing.viewport, body.viewport);

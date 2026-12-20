@@ -4,6 +4,7 @@ import { z } from "zod";
 export const traceActionTypeSchema = z.enum([
   "goto",
   "click",
+  "hover",
   "fill",
   "select",
   "check",

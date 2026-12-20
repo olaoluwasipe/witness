@@ -1,26 +1,24 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useRef, useState, type DragEvent } from "react";
-import { CASE_SEVERITIES, type CasePrompt } from "@witnessai/schema";
+import { useEffect, useRef, useState } from "react";
+import type { CasePrompt } from "@witnessai/schema";
 import { emptyPrompt } from "@/components/case-form";
-import { FilesPanel } from "@/components/files-panel";
-import { UserMenu } from "@/components/user-menu";
 import { useBatchSync, useRunPolling } from "./use-run-polling";
-import { ALL_GROUP, UNGROUPED_GROUP, useCaseList, type ScopeKey } from "./use-case-list";
+import { useCaseList, type ScopeKey } from "./use-case-list";
 import { useProductData } from "./use-product-data";
 import { forgetProduct, rememberProduct } from "@/lib/recents";
-import type { CaseDetail, ProductCase, Run, Selection, EditorTab } from "./types";
+import type { CaseDetail, ProductCase, Selection, EditorTab } from "./types";
 import { postCases, patchCase } from "./api";
-import { CaseExplorerActions, FolderHeader, ExplorerCase } from "./explorer";
+import { CaseExplorerActions } from "./explorer";
 import { CasePane, EditorTabButton } from "./case-pane";
 import { BrowserPane, VideoPane, ErrorDrawer } from "./run-view";
 import { ShareMenu } from "./share-menu";
-import { SchedulesPanel } from "./schedules-panel";
+import { WorkbenchHeader } from "./workbench-header";
+import { CaseFilters } from "./case-filters";
+import { CaseTree } from "./case-tree";
 import { Recorder, type RecordBase } from "./recorder";
 import { GettingStarted, setupPending } from "./getting-started";
-import { CursorToggle, ViewportPanel, BaseUrlPanel, LoginPanel, SlackPanel, SettingsMenu } from "./product-settings";
-import { statusTone, severityTone, LIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, screenshotFor, isCsvFile, runErrorCounts, caseFolderName, CASE_MIME, FOLDER_MIME, moveFolderName, batchTally, copyPrompt, nextCopyTitle, duplicatePrompt } from "./helpers";
+import { LIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES, screenshotFor, isCsvFile, runErrorCounts, caseFolderName, moveFolderName, batchTally, copyPrompt, nextCopyTitle, duplicatePrompt } from "./helpers";
 
 export function Workbench({ productId, clerk }: { productId: string; clerk: boolean }) {
   const {
@@ -41,12 +39,6 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<CasePrompt>(emptyPrompt("/"));
   const [sourceEnglish, setSourceEnglish] = useState("");
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [dropKey, setDropKey] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<
-    { kind: "case"; id: string } | { kind: "folder"; name: string } | null
-  >(null);
-  const draggingRef = useRef<typeof dragging>(null);
   const [expandedCaseIds, setExpandedCaseIds] = useState<Set<string>>(() => new Set());
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
   const fileRef = useRef<HTMLInputElement>(null);
@@ -59,13 +51,6 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
       });
     void loadTestFiles();
   }, [loadProduct, loadTestFiles, productId]);
-
-  useEffect(() => {
-    setFiltersOpen(false);
-    draggingRef.current = null;
-    setDragging(null);
-    setDropKey(null);
-  }, [productId]);
 
   const {
     caseQuery,
@@ -245,6 +230,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
   const [recording, setRecording] = useState<{ base?: RecordBase } | null>(null);
   const canRun = product?.canRun !== false;
   const canManage = Boolean(product?.canManage);
+  const runBlocked = busy || running || batchLive || !canRun;
   const errorCounts = runErrorCounts(run);
   const video = run?.artifacts.find((artifact) => artifact.kind === "video");
   const selectedStep =
@@ -676,112 +662,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
     await reloadCases();
   }
 
-  function handleGroupDragOver(event: DragEvent<HTMLDivElement>, key: string) {
-    const current = draggingRef.current;
-    if (!current) {
-      return;
-    }
-    if (current.kind === "folder" && key === "ungrouped") {
-      return;
-    }
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    setDropKey((existing) => (existing === key ? existing : key));
-  }
 
-  function handleGroupDrop(event: DragEvent<HTMLDivElement>, key: string, folder: string | null) {
-    event.preventDefault();
-    setDropKey(null);
-    const current = draggingRef.current;
-    draggingRef.current = null;
-    setDragging(null);
-    if (!current) {
-      return;
-    }
-    if (current.kind === "case") {
-      void moveCaseToFolder(current.id, folder);
-      return;
-    }
-    if (key !== "ungrouped" && folder) {
-      reorderFolder(current.name, folder);
-    }
-  }
-
-  function clearDrag() {
-    draggingRef.current = null;
-    setDragging(null);
-    setDropKey(null);
-  }
-
-  function caseNode(testCase: ProductCase, depth: number) {
-    return (
-      <ExplorerCase
-        key={testCase.id}
-        testCase={testCase}
-        depth={depth}
-        selection={selection}
-        run={run}
-        batch={batch}
-        busy={busy}
-        expanded={expandedCaseIds.has(testCase.id)}
-        draggable={folderGroups.hasFolders && !busy && canEdit}
-        dragging={dragging?.kind === "case" && dragging.id === testCase.id}
-        onToggleRuns={() => toggleCaseExpanded(testCase.id)}
-        onSelectCase={() => {
-          setSelection({ kind: "case", caseId: testCase.id });
-          setTab("case");
-          setRun(null);
-        }}
-        onDuplicate={canEdit ? () => void duplicateCase(testCase) : undefined}
-        onSelectRun={(runId) => {
-          setSelection({ kind: "run", caseId: testCase.id, runId });
-          setTab("browser");
-        }}
-        onSelectStep={(runId, stepId) => {
-          setSelection({ kind: "step", caseId: testCase.id, runId, stepId });
-          setTab("browser");
-        }}
-        onCaseDragStart={(event) => {
-          event.dataTransfer.setData(CASE_MIME, testCase.id);
-          event.dataTransfer.setData("text/plain", `case:${testCase.id}`);
-          event.dataTransfer.effectAllowed = "move";
-          draggingRef.current = { kind: "case", id: testCase.id };
-          setDragging({ kind: "case", id: testCase.id });
-        }}
-        onDragEnd={clearDrag}
-      />
-    );
-  }
-
-  function groupRows(
-    key: ScopeKey,
-    group: { cases: ProductCase[]; nextCursor: string | null; loading: boolean } | null,
-    count: number,
-    depth: number,
-  ) {
-    if (!group || (group.loading && group.cases.length === 0)) {
-      return <p className={`py-1 text-[11px] text-zinc-600 ${depth ? "pl-7" : "px-3"}`}>Loading…</p>;
-    }
-    return (
-      <>
-        {group.cases.map((testCase) => caseNode(testCase, depth))}
-        {group.nextCursor ? (
-          <button
-            type="button"
-            disabled={group.loading}
-            onClick={() => void loadGroup(key, true)}
-            className={`w-full py-1 text-left text-[11px] text-zinc-500 hover:text-zinc-200 disabled:opacity-50 ${
-              depth ? "pl-7" : "px-3"
-            }`}
-          >
-            {group.loading ? "Loading…" : `Show more (${count - group.cases.length} left)`}
-          </button>
-        ) : null}
-      </>
-    );
-  }
-
-  const activeFilterCount = [personaFilter, severityFilter, categoryFilter].filter((item) => item.trim()).length;
 
   return (
     <div className="flex h-full flex-col bg-zinc-950 text-zinc-200">
@@ -794,140 +675,29 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
           onSave={saveRecordedCase}
         />
       ) : null}
-      <header className="flex h-10 shrink-0 items-center justify-between border-b border-zinc-800 bg-zinc-900 px-3">
-        <div className="flex min-w-0 items-center gap-3 overflow-hidden text-sm">
-          <Link href="/" className="shrink-0 text-zinc-400 hover:text-zinc-100">
-            Products
-          </Link>
-          <span className="text-zinc-600">/</span>
-          <span className="truncate text-zinc-100">{product?.name ?? "…"}</span>
-          {product?.baseUrl ? (
-            <span className="hidden max-w-[14rem] truncate font-mono text-[11px] text-zinc-500 xl:inline" title={product.baseUrl}>
-              {product.baseUrl}
-            </span>
-          ) : null}
-          {selectedCase ? (
-            <>
-              <span className="text-zinc-600">/</span>
-              <span className="truncate text-zinc-300">{selectedCase.title}</span>
-            </>
-          ) : null}
-          {run ? (
-            <span className={`font-mono text-xs ${statusTone(run.status)}`}>
-              {run.status}
-            </span>
-          ) : null}
-          {tally ? (
-            <span className="shrink-0 font-mono text-[11px] text-zinc-400">
-              {tally.done}/{tally.total} · {tally.passed} passed · {tally.failed} failed
-              {batch?.stopped ? " · stopped" : ""}
-            </span>
-          ) : null}
-        </div>
-        {/* Settings never wrap or shrink; the product and case names truncate instead. */}
-        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
-          {product && canEdit ? (
-            <>
-              <LoginPanel
-                product={product}
-                busy={busy}
-                onSaved={(next) => setProduct(next)}
-                onError={setError}
-              />
-              <SchedulesPanel
-                product={product}
-                folders={facets?.folders.map((folder) => folder.name) ?? []}
-                canManage={canManage}
-                onError={setError}
-              />
-              <SettingsMenu>
-                {canManage ? (
-                  <BaseUrlPanel
-                    product={product}
-                    busy={busy}
-                    onSaved={(next) => setProduct(next)}
-                    onError={setError}
-                  />
-                ) : null}
-                {canManage ? (
-                  <SlackPanel product={product} busy={busy} onSaved={(next) => setProduct(next)} onError={setError} />
-                ) : null}
-                <FilesPanel
-                  productId={product.id}
-                  files={testFiles}
-                  busy={busy}
-                  onChange={setTestFiles}
-                  onError={setError}
-                />
-                <CursorToggle
-                  product={product}
-                  busy={busy}
-                  onSaved={(next) => setProduct(next)}
-                  onError={setError}
-                />
-                <ViewportPanel
-                  product={product}
-                  busy={busy}
-                  onSaved={(next) => setProduct(next)}
-                  onError={setError}
-                />
-              </SettingsMenu>
-            </>
-          ) : null}
-          {selectedCase ? (
-            <a
-              href={`/api/cases/${selectedCase.id}/playwright`}
-              download
-              title="Download this case as a Playwright test (.spec.ts)"
-              className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100"
-            >
-              Export
-            </a>
-          ) : null}
-          {selectedCase && canEdit ? (
-            <button
-              type="button"
-              disabled={busy || running || batchLive}
-              onClick={() => void deleteCase(selectedCase)}
-              className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-red-300 disabled:opacity-40"
-            >
-              Delete
-            </button>
-          ) : null}
-          {canRun && (running || batchLive) ? (
-            <button
-              type="button"
-              onClick={() => void stopRun()}
-              className="rounded-md bg-red-300 px-3 py-1 text-xs font-medium text-zinc-950"
-            >
-              Stop
-            </button>
-          ) : selectedCase && canRun ? (
-            <>
-            {canEdit ? (
-              <button
-                type="button"
-                disabled={busy}
-                title="Replay this case up to a step, then record the rest by clicking"
-                onClick={() => void rerecordCase(selectedCase.id, null)}
-                className="rounded-md px-3 py-1 text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
-              >
-                Re-record
-              </button>
-            ) : null}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void runCase(selectedCase)}
-              className="rounded-md bg-zinc-100 px-3 py-1 text-xs font-medium text-zinc-900 disabled:opacity-40"
-            >
-              {busy ? "Starting…" : "Run case"}
-            </button>
-            </>
-          ) : null}
-          <UserMenu clerk={clerk} />
-        </div>
-      </header>
+      <WorkbenchHeader
+        product={product}
+        setProduct={setProduct}
+        selectedCase={selectedCase}
+        run={run}
+        tally={tally}
+        batchStopped={Boolean(batch?.stopped)}
+        folders={facets?.folders.map((folder) => folder.name) ?? []}
+        testFiles={testFiles}
+        setTestFiles={setTestFiles}
+        busy={busy}
+        running={running}
+        batchLive={batchLive}
+        canEdit={canEdit}
+        canManage={canManage}
+        canRun={canRun}
+        clerk={clerk}
+        setError={setError}
+        onDelete={() => selectedCase && void deleteCase(selectedCase)}
+        onStop={() => void stopRun()}
+        onRerecord={() => selectedCase && void rerecordCase(selectedCase.id, null)}
+        onRun={() => selectedCase && void runCase(selectedCase)}
+      />
 
       {error ? (
         <p className="border-b border-red-900 bg-red-950 px-3 py-1.5 text-xs text-red-300" role="alert">
@@ -976,196 +746,63 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
             }}
           />
           {product && facets && facets.total > 0 ? (
-            <div className="flex flex-col gap-2 border-b border-zinc-800 px-3 py-2">
-              <div className="flex items-center gap-2">
-                <input
-                  value={caseQuery}
-                  onChange={(event) => setCaseQuery(event.target.value)}
-                  placeholder="Search cases"
-                  aria-label="Search cases"
-                  className="min-w-0 flex-1 rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none placeholder:text-zinc-600 focus:border-zinc-500"
-                />
-                <button
-                  type="button"
-                  aria-expanded={filtersOpen}
-                  aria-label={filtersOpen ? "Hide filters" : "Show filters"}
-                  onClick={() => setFiltersOpen((open) => !open)}
-                  className={`shrink-0 text-[11px] ${
-                    filtersOpen || activeFilterCount > 0
-                      ? "text-zinc-200"
-                      : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  Filters
-                  {activeFilterCount > 0 ? (
-                    <span className="ml-1 font-mono text-[10px] text-amber-300">{activeFilterCount}</span>
-                  ) : null}
-                </button>
-              </div>
-              {filtersOpen ? (
-                <>
-                  <select
-                    value={personaFilter}
-                    onChange={(event) => setPersonaFilter(event.target.value)}
-                    aria-label="Filter by persona"
-                    className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-                  >
-                    <option value="">All personas</option>
-                    {personaOptions.map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={severityFilter}
-                      onChange={(event) => setSeverityFilter(event.target.value)}
-                      aria-label="Filter by severity"
-                      className={`w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs outline-none focus:border-zinc-500 ${
-                        severityFilter ? severityTone(severityFilter) : "text-zinc-100"
-                      }`}
-                    >
-                      <option value="" className="text-zinc-100">
-                        All severities
-                      </option>
-                      {CASE_SEVERITIES.map((severity) => (
-                        <option key={severity} value={severity} className={severityTone(severity)}>
-                          {severity}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      value={categoryFilter}
-                      onChange={(event) => setCategoryFilter(event.target.value)}
-                      aria-label="Filter by category"
-                      className="w-full rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1.5 text-xs text-zinc-100 outline-none focus:border-zinc-500"
-                    >
-                      <option value="">All categories</option>
-                      {categoryOptions.map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </>
-              ) : null}
-              <div className="flex flex-wrap gap-x-3 gap-y-1">
-                <button
-                  type="button"
-                  disabled={busy || running || batchLive || !canRun || facets.total === 0}
-                  className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-                  onClick={() => void startBatch({ filtered: false })}
-                >
-                  Run all
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || running || batchLive || !canRun || searching || facets.matching === 0}
-                  className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-                  onClick={() => void startBatch({ filtered: true })}
-                >
-                  Run visible
-                </button>
-                <button
-                  type="button"
-                  disabled={busy || running || batchLive || !canRun || facets.untested === 0}
-                  className="text-[11px] text-zinc-400 hover:text-zinc-200 disabled:opacity-40"
-                  onClick={() => void startBatch({ filtered: false, untested: true })}
-                >
-                  Run untested
-                </button>
-              </div>
-            </div>
+            <CaseFilters
+              key={`filters:${productId}`}
+              facets={facets}
+              caseQuery={caseQuery}
+              setCaseQuery={setCaseQuery}
+              personaFilter={personaFilter}
+              setPersonaFilter={setPersonaFilter}
+              severityFilter={severityFilter}
+              setSeverityFilter={setSeverityFilter}
+              categoryFilter={categoryFilter}
+              setCategoryFilter={setCategoryFilter}
+              personaOptions={personaOptions}
+              categoryOptions={categoryOptions}
+              searching={searching}
+              runBlocked={runBlocked}
+              onRunAll={() => void startBatch({ filtered: false })}
+              onRunVisible={() => void startBatch({ filtered: true })}
+              onRunUntested={() => void startBatch({ filtered: false, untested: true })}
+            />
           ) : null}
-          <div className="min-h-0 flex-1 overflow-auto py-1">
-            {listError ? (
-              <p className="px-3 py-2 text-xs text-red-300" role="alert">
-                {listError}{" "}
-                <button type="button" className="underline" onClick={() => void reloadCases()}>
-                  Retry
-                </button>
-              </p>
-            ) : null}
-            {!product || !facets ? (
-              listError ? null : <p className="px-3 py-2 text-xs text-zinc-500">Loading…</p>
-            ) : facets.total === 0 ? (
-              <p className="px-3 py-2 text-xs text-zinc-500">
-                No cases yet. Paste English, add a case, or upload a CSV.
-              </p>
-            ) : facets.matching === 0 ? (
-              <p className="px-3 py-2 text-xs text-zinc-500">
-                {personaFilter || severityFilter || categoryFilter
-                  ? "No cases match those filters."
-                  : "No cases match that search."}
-              </p>
-            ) : folderGroups.hasFolders ? (
-              <>
-                {folderGroups.folders.map((folder) => {
-                  const key = folder.key;
-                  const collapsed = collapsedFolders.has(key);
-                  return (
-                    <div
-                      key={key}
-                      onDragOver={(event) => handleGroupDragOver(event, key)}
-                      onDrop={(event) => handleGroupDrop(event, key, folder.name)}
-                      className={dropKey === key ? "bg-zinc-800/80 ring-1 ring-inset ring-zinc-600" : undefined}
-                    >
-                      <FolderHeader
-                        name={folder.name}
-                        count={folder.count}
-                        collapsed={collapsed}
-                        dropActive={dropKey === key}
-                        reorderable={!busy && canEdit}
-                        dragging={dragging?.kind === "folder" && dragging.name.toLowerCase() === key}
-                        runDisabled={busy || running || batchLive || !canRun || searching || folder.count === 0}
-                        onToggle={() => toggleFolderCollapsed(folder.name)}
-                        onRun={() => void startBatch({ key, filtered: true })}
-                        onFolderDragStart={(event) => {
-                          event.dataTransfer.setData(FOLDER_MIME, folder.name);
-                          event.dataTransfer.setData("text/plain", `folder:${folder.name}`);
-                          event.dataTransfer.effectAllowed = "move";
-                          draggingRef.current = { kind: "folder", name: folder.name };
-                          setDragging({ kind: "folder", name: folder.name });
-                        }}
-                        onDragEnd={clearDrag}
-                      />
-                      {collapsed ? null : groupRows(key, folder.group, folder.count, 1)}
-                    </div>
-                  );
-                })}
-                {folderGroups.ungrouped.count > 0 || dragging?.kind === "case" ? (
-                  <div
-                    onDragOver={(event) => handleGroupDragOver(event, UNGROUPED_GROUP)}
-                    onDrop={(event) => handleGroupDrop(event, UNGROUPED_GROUP, null)}
-                    className={
-                      dropKey === UNGROUPED_GROUP ? "bg-zinc-800/80 ring-1 ring-inset ring-zinc-600" : undefined
-                    }
-                  >
-                    <FolderHeader
-                      name="Ungrouped"
-                      count={folderGroups.ungrouped.count}
-                      collapsed={collapsedFolders.has(UNGROUPED_GROUP)}
-                      dropActive={dropKey === UNGROUPED_GROUP}
-                      reorderable={false}
-                      dragging={false}
-                      runDisabled={
-                        busy || running || batchLive || !canRun || searching || folderGroups.ungrouped.count === 0
-                      }
-                      onToggle={() => toggleFolderCollapsed(UNGROUPED_GROUP)}
-                      onRun={() => void startBatch({ key: UNGROUPED_GROUP, filtered: true })}
-                    />
-                    {collapsedFolders.has(UNGROUPED_GROUP)
-                      ? null
-                      : groupRows(UNGROUPED_GROUP, folderGroups.ungrouped.group, folderGroups.ungrouped.count, 1)}
-                  </div>
-                ) : null}
-              </>
-            ) : (
-              groupRows(ALL_GROUP, folderGroups.flat, facets.matching, 0)
-            )}
-          </div>
+          <CaseTree
+            key={`tree:${productId}`}
+            facets={product ? facets : null}
+            listError={listError}
+            filtered={Boolean(personaFilter || severityFilter || categoryFilter)}
+            folderGroups={folderGroups}
+            collapsedFolders={collapsedFolders}
+            expandedCaseIds={expandedCaseIds}
+            selection={selection}
+            run={run}
+            batch={batch}
+            busy={busy}
+            canEdit={canEdit}
+            runBlocked={runBlocked}
+            searching={searching}
+            loadGroup={loadGroup}
+            onRetry={() => void reloadCases()}
+            onToggleFolder={toggleFolderCollapsed}
+            onToggleRuns={toggleCaseExpanded}
+            onSelectCase={(caseId) => {
+              setSelection({ kind: "case", caseId });
+              setTab("case");
+              setRun(null);
+            }}
+            onSelectRun={(caseId, runId) => {
+              setSelection({ kind: "run", caseId, runId });
+              setTab("browser");
+            }}
+            onSelectStep={(caseId, runId, stepId) => {
+              setSelection({ kind: "step", caseId, runId, stepId });
+              setTab("browser");
+            }}
+            onDuplicate={canEdit ? (testCase) => void duplicateCase(testCase) : undefined}
+            onRunGroup={(key) => void startBatch({ key, filtered: true })}
+            onMoveCase={(caseId, folder) => void moveCaseToFolder(caseId, folder)}
+            onReorderFolder={reorderFolder}
+          />
         </aside>
 
         <section className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-950">
@@ -1273,7 +910,7 @@ export function Workbench({ productId, clerk }: { productId: string; clerk: bool
               />
             ) : null}
             {tab === "video" ? (
-              <VideoPane videoUrl={video?.url ?? null} running={running} />
+              <VideoPane videoUrl={video?.url ?? null} running={running} filesRemoved={Boolean(run?.filesRemovedAt)} />
             ) : null}
           </div>
           <ErrorDrawer

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { caseSpecSchema } from "./case-spec";
 import { playwrightFileName, playwrightSpec } from "./playwright-export";
+import { guideSentence } from "./guide";
 
 const spec = caseSpecSchema.parse({
   version: "1",
@@ -27,20 +28,36 @@ const spec = caseSpecSchema.parse({
 });
 
 describe("playwright export", () => {
+  it("hovers before clicking into a hover menu", () => {
+    const menu = caseSpecSchema.parse({
+      version: "1",
+      title: "Menu",
+      setup: { persona: "anonymous visitor", fixtures: [] },
+      steps: [
+        { id: "s1", intent: "hover", target: "Products" },
+        { id: "s2", intent: "click", target: "Pricing" },
+      ],
+      expects: [],
+    });
+    const out = playwrightSpec({ product: "Acme", baseUrl: "https://acme.test", cases: [{ title: "Menu", spec: menu }] });
+    expect(out).toMatch(/"Products".*\)\)\.hover\(\);/);
+    expect(guideSentence(menu.steps[0]!)).toBe("Point to **Products**.");
+  });
+
   const out = playwrightSpec({ product: "Acme", baseUrl: "https://staging.acme.test", cases: [{ title: spec.title, spec }] });
 
   it("writes runnable steps with Witness-style locators", () => {
     expect(out).toContain('import { test, expect, type ElementHandle, type Frame, type Locator, type Page } from "@playwright/test";');
     expect(out).toContain('const BASE_URL = process.env.BASE_URL ?? "https://staging.acme.test";\n\ntest.use({ baseURL: BASE_URL, viewport: { width: 1440, height: 900 } });');
     expect(out).toContain('await page.goto("/");');
-    expect(out).toContain('await (await pick(page, (exact) => field(page, "Full name", exact))).fill("Ada \\"Countess\\" Lovelace");');
-    expect(out).toContain('await choose(page, (await pick(page, (exact) => field(page, "Team size", exact))), "11-50");');
-    expect(out).toContain('if ((await seen(page, "Cookie banner").isVisible())) {\n    await click(page, (await pick(page, (exact) => page.getByRole("button", { name: "Accept", exact }))));\n  }');
-    expect(out).toContain('if (!(urlMatches(page.url(), "/done", "contains"))) {\n    await click(page, (await pick(page, (exact) => find(page, "Request demo", exact))));');
+    expect(out).toContain('await (await pick(page, (exact, page) => field(page, "Full name", exact))).fill("Ada \\"Countess\\" Lovelace");');
+    expect(out).toContain('await choose(page, (await pick(page, (exact, page) => field(page, "Team size", exact))), "11-50");');
+    expect(out).toContain('if ((await seen(page, "Cookie banner").isVisible())) {\n    await click(page, (await pick(page, (exact, page) => page.getByRole("button", { name: "Accept", exact }))));\n  }');
+    expect(out).toContain('if (!(urlMatches(page.url(), "/done", "contains"))) {\n    await click(page, (await pick(page, (exact, page) => find(page, "Request demo", exact))));');
     expect(out).toContain("await page.waitForTimeout(500);");
     expect(out).toContain('await upload(page, "Attach invoice", "files/invoice.pdf");');
     expect(out).toContain("// Uploads expect these in ./files: invoice.pdf");
-    expect(out).toContain('await expect((await pick(page, (exact) => find(page, "Thanks", exact)))).toBeVisible();');
+    expect(out).toContain('await expect((await pick(page, (exact, page) => find(page, "Thanks", exact)))).toBeVisible();');
   });
 
   it("keeps secrets out of the file and notes what the run assumes", () => {

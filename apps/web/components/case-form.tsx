@@ -5,7 +5,7 @@ import { type CasePrompt, type CasePromptActionStep, type CasePromptStep, type T
 import { KindCombobox } from "./kind-combobox";
 import { CheckEditor, ExpectEditor, emptyCheck } from "./check-editor";
 
-const INTENTS = ["navigate", "click", "choose", "set", "submit", "wait", "assert"] as const;
+const INTENTS = ["navigate", "click", "hover", "choose", "set", "submit", "wait", "assert"] as const;
 
 export function emptyPrompt(route = "/"): CasePrompt {
   return {
@@ -827,7 +827,7 @@ function IntentFields({
     );
   }
 
-  if (step.intent === "click" || step.intent === "submit") {
+  if (step.intent === "click" || step.intent === "hover" || step.intent === "submit") {
     return (
       <>
         <KindField step={step} disabled={disabled} omit={OMIT_FILE} onChange={onChange} />
@@ -934,7 +934,7 @@ function applyIntent(step: CasePromptActionStep, intent: CasePromptActionStep["i
   if (next.as === "file" && intent !== "set") {
     delete next.as;
   }
-  if (intent === "click" || intent === "submit") {
+  if (intent === "click" || intent === "hover" || intent === "submit") {
     delete next.value;
     return next;
   }

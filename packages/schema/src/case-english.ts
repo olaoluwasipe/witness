@@ -35,6 +35,11 @@ const INTENT_VERBS: Array<{
   { verb: "submit", intent: "submit" },
   { verb: "save", intent: "submit" },
   { verb: "click", intent: "click" },
+  // Menus that open when the pointer rests on them.
+  { verb: "hover over", intent: "hover" },
+  { verb: "hover on", intent: "hover" },
+  { verb: "hover", intent: "hover" },
+  { verb: "point to", intent: "hover" },
   { verb: "press", intent: "click" },
   { verb: "wait", intent: "wait" },
   { verb: "assert", intent: "assert" },
@@ -429,7 +434,7 @@ function parseEnglishSteps(
   );
   if (!match) {
     throw new Error(
-      `Unknown step "${raw}". Start with Open, Click, Choose, Set, Submit, Wait, or Assert.`,
+      `Unknown step "${raw}". Start with Open, Click, Hover, Choose, Set, Submit, Wait, or Assert.`,
     );
   }
 

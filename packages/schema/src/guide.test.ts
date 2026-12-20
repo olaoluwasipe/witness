@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guideClip, guideFromRun, guideHighlight, guideMarkdown, guideSentence, guideSentenceHtml } from "./guide";
+import { guideClip, guideFromRun, guideSentenceSchema, guideHighlight, guideMarkdown, guideSentence, guideSentenceHtml } from "./guide";
 import type { CaseSpecStep } from "./case-spec";
 
 const steps: CaseSpecStep[] = [
@@ -46,6 +46,17 @@ describe("guide", () => {
     ]);
     expect(guide[4]).toMatchObject({ number: 5, screenshot: "shot-6" });
     expect(guideFromRun({ steps }, run(["s1", "s2", "s7"], 2)).map((step) => step.number)).toEqual([1, 2]);
+  });
+
+  it("uses sentences people rewrote, by step id, and ignores ones for steps that are gone", () => {
+    const guide = guideFromRun({ steps }, run(["s1", "s2"]), { s2: "Type **Ada** as your full name.", gone: "Old step." });
+    expect(guide.map((step) => [step.stepId, step.text, step.edited])).toEqual([
+      ["s1", "Open the home page.", false],
+      ["s2", "Type **Ada** as your full name.", true],
+    ]);
+    expect(guideFromRun({ steps }, run(["s1"]), "not a map")[0]!.text).toBe("Open the home page.");
+    expect(guideSentenceSchema.parse("  Two\n lines  ")).toBe("Two lines");
+    expect(guideSentenceSchema.safeParse("   ").success).toBe(false);
   });
 
   it("exports Markdown and safe HTML", () => {

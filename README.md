@@ -48,7 +48,7 @@ Artifacts land in a private MinIO bucket (console `http://localhost:9032`, user 
 | `S3_*` | MinIO (API `localhost:9031`, console `localhost:9032`). `S3_PUBLIC_ENDPOINT` overrides the host in signed artifact URLs when the browser reaches MinIO at a different address. |
 | `WEB_URL` | Control plane (`http://localhost:3201`); worker loads the hello fixture from here |
 | `TARGET_TZ` | `Africa/Lagos` (relative times later) |
-| `DEV_AUTH_BYPASS` | `1` skips Clerk and treats the request as owner of the Local workspace |
+| `DEV_AUTH_BYPASS` | `1` skips Clerk and treats the request as owner of the Local workspace. Ignored under `next start` unless `WITNESS_ALLOW_AUTH_BYPASS=1` too |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` / `CLERK_SECRET_KEY` | Clerk sign-up/sign-in (required when bypass is off) |
 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL` / `NEXT_PUBLIC_CLERK_SIGN_UP_URL` | Clerk pages (`/sign-in`, `/sign-up`) |
 | `MAIL_DRIVER` | `resend` or `smtp` for workspace invites; omit to log the accept URL |
@@ -57,7 +57,10 @@ Artifacts land in a private MinIO bucket (console `http://localhost:9032`, user 
 | `DATA_ENCRYPTION_KEY` | Optional 32-byte hex; encrypts Login passwords and secret step values at rest. Web and worker must match. |
 | `WITNESS_WORKER_CONCURRENCY` | Playwright jobs per worker process (default `1`). Extra `pnpm --filter worker start` processes share the same Redis queue. |
 | `WITNESS_RUN_PACE` | `auto` (default): suite runs go fast, workbench runs are slowed so the video is watchable. `watch` or `fast` forces one pace. |
+| `WITNESS_FILE_CLEANUP` | `off` stops the worker deleting old run videos and screenshots (each product's **Keep run videos**, default 30 days; a case's 5 newest runs keep theirs). Set it locally if you want old runs' files kept. |
 | `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` | OpenAI-compatible chat API for free-form English (Paste a case, suite runs that send `sourceEnglish`). Optional: structured English and CSV need none. `AI_TIMEOUT_MS` caps each call (default 30000). |
+
+To run Witness on a server (Docker images for web and worker, a production Compose file, health checks, every setting), see [docs/deploy.md](docs/deploy.md).
 
 ## Checks
 
@@ -101,4 +104,5 @@ packages/schema   Zod: CaseSpec, Trace, guides, Playwright export
 packages/db       Prisma
 packages/prompts  Versioned LLM prompts (parse.v1 wired; note.v1 not yet)
 fixtures/cases    Sample English cases
+deploy            Production Compose file and settings template (docs/deploy.md)
 ```

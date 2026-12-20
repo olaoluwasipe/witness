@@ -1,3 +1,6 @@
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import "./env.js";
 import { DelayedError, Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
@@ -5,6 +8,7 @@ import { prisma } from "@witnessai/db";
 import { RUNS_QUEUE, type RunJobData } from "@witnessai/schema";
 import { runSpec } from "./spec-run.js";
 import { startReaper } from "./reaper.js";
+import { startFileCleanup } from "./file-cleanup.js";
 import { closeAllBrowsers } from "./browser-pool.js";
 import { closePersonaLocks } from "./persona-lock.js";
 import { setRetryQueue } from "./suite-run.js";
@@ -45,6 +49,13 @@ const sweepQueue = new Queue<RunJobData>(RUNS_QUEUE, { connection });
 setRetryQueue(sweepQueue);
 const stopReaper = startReaper(sweepQueue);
 const stopScheduler = startScheduler(sweepQueue);
+const stopFileCleanup = startFileCleanup();
+
+// For container health checks: the file's age says whether this process is still alive.
+const HEARTBEAT_FILE = process.env.WITNESS_HEARTBEAT_FILE ?? join(tmpdir(), "witness-worker-heartbeat");
+const beat = () => void writeFile(HEARTBEAT_FILE, new Date().toISOString()).catch(() => undefined);
+beat();
+const heartbeat = setInterval(beat, 30_000);
 const recorder = startRecorder(connection);
 
 worker.on("completed", (job) => {
@@ -58,6 +69,8 @@ worker.on("failed", (job, error) => {
 async function shutdown() {
   stopReaper();
   stopScheduler();
+  stopFileCleanup();
+  clearInterval(heartbeat);
   await worker.close();
   await recorder.close();
   await sweepQueue.close();

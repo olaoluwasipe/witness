@@ -86,7 +86,11 @@ export default async function SharedRunPage({ params }: { params: Promise<{ toke
           {run.videoUrl ? (
             <video className="w-full rounded-md border border-zinc-800 bg-black" src={run.videoUrl} controls playsInline />
           ) : (
-            <p className="text-xs text-zinc-500">No video was recorded for this run.</p>
+            <p className="text-xs text-zinc-500">
+              {run.filesRemoved
+                ? "This run's video and screenshots were removed after the product's keep period."
+                : "No video was recorded for this run."}
+            </p>
           )}
         </section>
 

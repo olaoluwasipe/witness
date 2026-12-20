@@ -170,7 +170,7 @@ function expectation(check: CaseSpec["expects"][number], ctx: Ctx): string[] {
       ctx.helpers.add("shows");
       ctx.helpers.add("pick");
       return [
-        `await expect.poll(async () => shows(await pick(page, (exact) => ${locator(check.target, undefined, ctx, "exact")}), ${str(check.value)})).toBe(true);`,
+        `await expect.poll(async () => shows(await pick(page, (exact, page) => ${locator(check.target, undefined, ctx, "exact")}), ${str(check.value)})).toBe(true);`,
       ];
     case "url":
       ctx.helpers.add("urlMatches");
@@ -195,7 +195,7 @@ function actionLines(step: CaseSpecActionStep, ctx: Ctx): string[] {
   const value = step.value ?? "";
   const at = () => {
     ctx.helpers.add("pick");
-    return `(await pick(page, (exact) => ${locator(target, stepKind(step), ctx, "exact")}))`;
+    return `(await pick(page, (exact, page) => ${locator(target, stepKind(step), ctx, "exact")}))`;
   };
   switch (step.intent) {
     case "navigate":
@@ -222,6 +222,9 @@ function actionLines(step: CaseSpecActionStep, ctx: Ctx): string[] {
       if (!target) return [`// Skipped: "click" with no target.`];
       ctx.helpers.add("click");
       return [`await click(page, ${at()});`];
+    case "hover":
+      if (!target) return [`// Skipped: "hover" with no target.`];
+      return [`await ${at()}.hover();`];
     case "submit":
       if (target) {
         ctx.helpers.add("click");
@@ -336,10 +339,20 @@ function loginField(page: Page, selector: string | undefined, names: RegExp): Lo
  * partial ones, and among several the one nearest the element the last step used ("Search" right
  * after filling a search field is that form's button). On a fresh page, one in the main content.
  */
-async function pick(page: Page, make: (exact: boolean) => Locator): Promise<Locator> {
-  await make(false).filter({ visible: true }).first().waitFor().catch(() => undefined);
+async function pick(page: Page, make: (exact: boolean, scope: Page | Frame) => Locator): Promise<Locator> {
+  // The page first, then its iframes (embedded forms, editors, payment fields).
+  const scopes = (): Array<Page | Frame> => [page, ...page.frames().filter((frame) => frame !== page.mainFrame())];
+  const shownIn = async () => {
+    for (const scope of scopes()) {
+      if ((await make(false, scope).filter({ visible: true }).count().catch(() => 0)) > 0) return scope;
+    }
+    return null;
+  };
+  let scope: Page | Frame | null = null;
+  for (const until = Date.now() + 15_000; !(scope = await shownIn()) && Date.now() < until; ) await page.waitForTimeout(250);
+  if (!scope) return make(false, page).first();
   for (const exact of [true, false]) {
-    const matches = make(exact).filter({ visible: true });
+    const matches = make(exact, scope).filter({ visible: true });
     const count = await matches.count();
     if (count === 0) continue;
     let index = 0;
@@ -368,7 +381,7 @@ async function pick(page: Page, make: (exact: boolean) => Locator): Promise<Loca
     if (handle) lastUsed.set(page, handle);
     return chosen;
   }
-  return make(false).first();
+  return make(false, scope).first();
 }`,
   click: `/** Click, and if that starts a navigation, wait for the new page before the next step. */
 async function click(page: Page, target: Locator) {
@@ -386,7 +399,7 @@ async function click(page: Page, target: Locator) {
   if (navigated) await page.waitForLoadState("domcontentloaded").catch(() => undefined);
 }`,
   find: `/** Find something the way Witness does: test id, then role, label, placeholder, then text. */
-function find(page: Page, name: string, exact = false): Locator {
+function find(page: Page | Frame, name: string, exact = false): Locator {
   return page
     .getByTestId(name)
     .or(page.getByRole("button", { name, exact }))
@@ -399,7 +412,7 @@ function find(page: Page, name: string, exact = false): Locator {
   'input:not([type="hidden"]), textarea, select, [contenteditable=""], [contenteditable="true"], [role="textbox"], [role="combobox"], [role="searchbox"], [role="spinbutton"]';
 
 /** A form field by its label, placeholder, or test id. A link or button with that label isn't a field. */
-function field(page: Page, name: string, exact = false): Locator {
+function field(page: Page | Frame, name: string, exact = false): Locator {
   return page
     .getByLabel(name, { exact })
     .and(page.locator(FILLABLE))
@@ -415,7 +428,20 @@ async function choose(page: Page, target: Locator, value: string) {
   }
   await target.click();
   const option = page.getByRole("option", { name: value });
-  await ((await option.count()) > 0 ? option.first() : page.getByText(value).first()).click();
+  if ((await option.count()) > 0) {
+    await option.first().click();
+    return;
+  }
+  // A dropdown you type into may list the option only once its text is typed.
+  const input = (await target.evaluate((el) => el.matches("input"))) ? target : target.locator("input").first();
+  if ((await input.count()) > 0 && (await input.isEditable().catch(() => false))) {
+    await input.fill(value);
+    if (await option.first().waitFor({ timeout: 5_000 }).then(() => true, () => false)) {
+      await option.first().click();
+      return;
+    }
+  }
+  await page.getByText(value).first().click();
 }`,
   upload: `/** Upload into the file input with this label, or through the picker a button with this name opens. */
 async function upload(page: Page, name: string, file: string) {
@@ -617,7 +643,7 @@ export function playwrightSpec(input: PlaywrightExportInput): string {
     ...(ctx.devices.size > 0 ? ["devices"] : []),
     ...(ctx.helpers.has("signIn") ? ["type Browser", "type BrowserContext"] : []),
     ...(ctx.helpers.has("pick") ? ["type ElementHandle"] : []),
-    ...(ctx.helpers.has("click") ? ["type Frame"] : []),
+    ...(ctx.helpers.has("click") || ctx.helpers.has("pick") ? ["type Frame"] : []),
     ...(ctx.helpers.size > 0 ? ["type Locator", "type Page"] : []),
   ];
   const helpers = Object.keys(HELPERS)

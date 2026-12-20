@@ -1,6 +1,6 @@
 import { Worker } from "bullmq";
 import { Redis } from "ioredis";
-import type { BrowserContext, FileChooser, Page } from "playwright";
+import type { BrowserContext, ElementHandle, FileChooser, Frame, Page } from "playwright";
 import { prisma } from "@witnessai/db";
 import {
   clickStep,
@@ -38,12 +38,14 @@ import { leaseBrowser, type BrowserLease } from "./browser-pool.js";
 import { DEFAULT_SELECTOR_PREFERENCE, resolveLocator } from "./locators.js";
 import { tryAcquirePersonaLock, type PersonaLock } from "./persona-lock.js";
 import { startScreencast } from "./screencast.js";
-import { executeStep, playwrightContextFromItem, targetConfigFor } from "./spec-run.js";
+import { playwrightContextFromItem, targetConfigFor } from "./run-config.js";
+import { executeStep } from "./run-steps.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { downloadToFile, isMissingObject, listProductFiles, productFileKey } from "./s3.js";
 import { resolveTargetUrl } from "./urls.js";
+import { HIGHLIGHTED_OPTION } from "./page-scripts.js";
 
 const EVENTS_TTL_S = 60 * 60;
 /** How long naming an element may wait for its locator; recording should feel immediate. */
@@ -116,6 +118,20 @@ const sameAsPick = new Function(
   return el.contains(pick) && el.querySelectorAll("a,button,input,select,textarea").length <= 1;`,
 ) as (element: Element) => boolean;
 
+/** An iframe's border widths, where its content starts inside its box (built at runtime, see INSPECT). */
+// eslint-disable-next-line no-new-func
+const FRAME_INSET = new Function("el", "return [el.clientLeft, el.clientTop];") as (el: Element) => [number, number];
+
+/** Where a frame's content starts in the top page's viewport, or null if it isn't showing. */
+async function frameOrigin(frame: Frame): Promise<{ x: number; y: number } | null> {
+  const owner = await frame.frameElement().catch(() => null);
+  if (!owner) return null;
+  const box = await owner.boundingBox();
+  if (!box) return null;
+  const inset = await owner.evaluate(FRAME_INSET).catch(() => null);
+  return { x: box.x + (inset?.[0] ?? 0), y: box.y + (inset?.[1] ?? 0) };
+}
+
 type Session = {
   targetId: string;
   route: string;
@@ -186,8 +202,30 @@ class Recording {
     await this.emit({ kind: "files", target, files: await listProductFiles(this.targetId) });
   }
 
+  /**
+   * The element at a point (or the focused one). When that's an iframe, look inside it, at the
+   * same point less the frame's offset, so embedded forms record like the page's own.
+   */
   private async inspect(arg: { x: number; y: number } | { focused: true }) {
-    return (await this.page.evaluate(`(${INSPECT})(${JSON.stringify(arg)})`)) as RecordedElement | null;
+    let frame: Frame = this.page.mainFrame();
+    let element: RecordedElement | null = null;
+    for (let depth = 0; depth < 4; depth += 1) {
+      let point: typeof arg = arg;
+      if (depth > 0 && "x" in arg) {
+        const origin = await frameOrigin(frame);
+        if (!origin) return element;
+        point = { x: arg.x - origin.x, y: arg.y - origin.y };
+      }
+      element = (await frame.evaluate(`(${INSPECT})(${JSON.stringify(point)})`)) as RecordedElement | null;
+      if (!element || (element.tag !== "iframe" && element.tag !== "frame")) {
+        return element;
+      }
+      const handle = (await frame.evaluateHandle("window.__witnessPick")).asElement() as ElementHandle | null;
+      const child = handle ? await handle.contentFrame() : null;
+      if (!child) return element;
+      frame = child;
+    }
+    return element;
   }
 
   /** A target that finds this element when the case runs: its name, else its test id. */
@@ -325,6 +363,22 @@ class Recording {
         await this.settle();
         return;
       }
+      case "hover": {
+        const at = this.point(command.x, command.y);
+        const element = await this.inspect(at);
+        if (!element) return;
+        const named = await this.nameTarget(element);
+        if (!named.target) {
+          await this.emit({ kind: "error", message: "Nothing with a name to hover there. Point at the menu's label." });
+          return;
+        }
+        await this.page.mouse.move(at.x, at.y);
+        this.focused = null;
+        this.openList = null;
+        await this.record({ intent: "hover", target: named.target }, named.note);
+        await this.page.waitForTimeout(250);
+        return;
+      }
       case "check": {
         const element = await this.inspect(this.point(command.x, command.y));
         const text = element?.text ?? element?.name;
@@ -343,12 +397,24 @@ class Recording {
         return;
       }
       case "press": {
+        if (command.key === "Enter" && this.openList) {
+          // Enter picks the highlighted option: read which before pressing it.
+          const list = this.openList;
+          const option = (await this.page.evaluate(HIGHLIGHTED_OPTION).catch(() => null)) as string | null;
+          await this.page.keyboard.press("Enter");
+          if (option) {
+            this.openList = null;
+            this.focused = null;
+            await this.record({ intent: "choose", target: list.target, value: option });
+            await this.settle();
+          } else {
+            await this.emit({ kind: "error", message: "Couldn't tell which option Enter picked. Click the option instead." });
+          }
+          return;
+        }
         await this.page.keyboard.press(command.key);
         if (command.key === "Backspace") {
           await this.recordTyping();
-        } else if (command.key === "Enter" && this.openList) {
-          // Enter picks the highlighted option in an open list; which one isn't visible to us.
-          await this.emit({ kind: "error", message: "Click the option instead of pressing Enter, so the pick is recorded." });
         } else if (command.key === "Enter" && this.focused) {
           this.focused = null;
           await this.record({ intent: "submit" });

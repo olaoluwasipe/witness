@@ -129,7 +129,7 @@ describe("parseCaseCsvRecords", () => {
       [
         "Row 3: title is required",
         'Row 4: duplicate externalId "a" (also row 2)',
-        'Row 5: Unknown step "dance". Start with Open, Click, Choose, Set, Submit, Wait, or Assert.',
+        'Row 5: Unknown step "dance". Start with Open, Click, Hover, Choose, Set, Submit, Wait, or Assert.',
       ].join("\n"),
     );
   });

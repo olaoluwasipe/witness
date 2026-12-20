@@ -54,6 +54,8 @@ export type Product = {
   loginRecipe: RedactedLoginCatalog | null;
   viewport: ViewportCatalog;
   showCursor: boolean;
+  /** Days finished runs keep their videos and screenshots; null keeps them for good. */
+  keepRunFilesDays?: number | null;
   folderOrder?: string[];
   /** Admins only: whether CI suite results go to Slack (the webhook itself stays on the server). */
   slack?: { configured: boolean; notify: "failures" | "all" };
@@ -105,6 +107,8 @@ export type Run = {
   failingStepIndex: number | null;
   consoleErrors: ConsoleError[] | null;
   networkFailures: NetworkFailure[] | null;
+  /** Set when the video and screenshots were deleted under the product's keep-files setting. */
+  filesRemovedAt?: string | null;
   steps: Step[];
   artifacts: Artifact[];
 };

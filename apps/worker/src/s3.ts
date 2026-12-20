@@ -1,4 +1,5 @@
 import {
+  DeleteObjectsCommand,
   GetObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
@@ -107,4 +108,22 @@ export async function listProductFiles(targetId: string) {
     token = page.IsTruncated ? page.NextContinuationToken : undefined;
   } while (token);
   return names.sort((a, b) => a.localeCompare(b));
+}
+
+/** Delete objects, up to 1000 a request. Keys that are already gone count as deleted. */
+export async function deleteObjects(keys: string[]) {
+  const s3 = createS3();
+  for (let i = 0; i < keys.length; i += 1000) {
+    const batch = keys.slice(i, i + 1000);
+    const result = await s3.send(
+      new DeleteObjectsCommand({
+        Bucket: s3Bucket(),
+        Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
+      }),
+    );
+    const failed = (result.Errors ?? []).filter((error) => error.Code !== "NoSuchKey");
+    if (failed.length > 0) {
+      throw new Error(`Could not delete ${failed.length} run files (${failed[0]?.Code ?? "error"})`);
+    }
+  }
 }

@@ -6,6 +6,13 @@ All notable changes to WitnessAI are documented here.
 
 ### Added
 
+- **Deploying Witness** — one `Dockerfile` builds the web, worker (Chromium and its video encoder included), and migration images; `deploy/docker-compose.yml` runs them with Postgres, Redis, and MinIO on one machine. `GET /api/health` answers 200 when the database does (503 when not) for load balancers, and the worker writes a heartbeat file its container health check reads. [docs/deploy.md](docs/deploy.md) lists every setting.
+- **Old run files cleaned up** — each product keeps run videos and screenshots for 7, 30 (default), or 90 days, a year, or forever (**Settings → Keep run videos**); the worker removes older ones hourly, never from a case's 5 newest runs. Results, steps, and history stay, and cleaned runs say their video was removed. `WITNESS_FILE_CLEANUP=off` turns it off (migration `20261222090000_run_file_cleanup`). [run-file-cleanup](docs/features/run-file-cleanup.md)
+- **Edit guide sentences** — members can rewrite any step's sentence on a guide (**Edit**, with `**bold**`); it's saved on the case and used by later guides, the Markdown, and the HTML download, and **Reset to the original** undoes it (`PATCH /api/cases/:id/guide-text`; migration `20261222100000_case_guide_text`).
+- **Download HTML with clips** — a guide downloads as one HTML file with each step's clip as an animated GIF in place of its screenshot.
+- **Hover steps** — a new step, `hover Products` (also `hover over`, `point to`), rests the pointer on a menu that opens on hover without clicking it. The recorder's **Hover** mode records one; runs, Playwright exports, and guides ("Point to **Products**.") handle it, and the case editor offers it.
+- **iframes** — steps find fields and buttons inside a page's iframes (embedded forms, editors, payment fields) when the page itself has none, in runs and in Playwright exports, and the recorder records clicks and typing inside them.
+
 - **Clips and GIFs from runs** — under each step of a guide, **Play clip** plays that step's part of the run video and **Save GIF** saves it as an animated GIF; **Save run as GIF** does the whole run. GIFs are made in the browser by a small built-in encoder, and the video comes through `GET /api/runs/:id/video` (Range requests) so storage needs no CORS. Runs record each step's place in the video (`Step.clipStartMs` / `clipEndMs`; migration `20261221090000_step_clip_times`).
 - **Run history** — an open case shows its last 30 runs as marks (passed, passed on retry, failed) with the pass rate; clicking one opens that run (`GET /api/cases/:id/runs`).
 - **A screenshot of every case in PR comments** — `thumbnails=all` with `share` (`WITNESS_THUMBNAILS=all` in `scripts/witness-suite.sh`) adds a collapsed gallery with a linked screenshot of each case, not only failed and flaky ones.
@@ -34,6 +41,10 @@ All notable changes to WitnessAI are documented here.
 - **API access check** — `pnpm test` fails when an exported handler under `app/api` calls none of the `require*()` access helpers, unless `apps/web/scripts/check-api-auth.mjs` lists it as public with a reason (today only the invite preview). The middleware leaves `/api` to the handlers, so a forgotten check would otherwise be open to anyone.
 
 ### Changed
+
+- **Enter picks in dropdowns you type into** — in the recorder, typing to filter, arrowing to an option, and pressing Enter records `choose <option>` (it used to ask for a click), and a pick replaces the typed filter text. Choosing in such a dropdown types the option's text when it isn't listed until you type, in runs and Playwright exports.
+- **Sign-in on a production server** — `DEV_AUTH_BYPASS` is ignored under `next start` unless `WITNESS_ALLOW_AUTH_BYPASS=1` is set too, and a production server without Clerk keys refuses requests with "Sign-in isn't set up" instead of letting everyone in as the Local owner. Local development is unchanged.
+- **Smaller worker and workbench files** — the run engine is split into run steps, checks, run settings, and view helpers next to `spec-run.ts`, and the workbench's header, filters, and case tree are their own components. No change in behaviour.
 
 - **One header menu open at a time** — opening Login, Schedules, Settings, Share, or Actions closes whichever was open; inside Settings, opening one panel closes the other. Long text in the header's dropdowns wraps instead of running past the box.
 - **Saved logins on multi-tenant apps** — an expired session that lands on a tenant's own sign-in page (`acme.example.test/login`) signs in there instead of failing at the first step, and opening a page that the app answers with a tenant's home (`acme.example.test/dashboard`) opens the page asked for on that tenant's host. A sign-in button that's worded differently on a tenant's page falls back to the form's submit button.
@@ -75,6 +86,7 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- **Recorder steps shown twice** — when the server was slow to answer, the recorder could list the same step two or three times; each event is now applied once.
 - **Playwright exports pick elements like Witness** — a `pick()` helper takes visible matches, whole names first, then the one nearest the last element used (main content on a fresh page); clicks wait for the page they open; fields skip links with the same label; text checks accept any visible copy. Five cases that failed in the old export pass.
 - **Matching after a click opens a new page** — Witness forgot the element it last used when the page changed, instead of failing to score matches and taking the first (an overlay's "Edit" button over the page's own).
 - **Text checks see dropdown values** — "Individual" counts as shown when a visible dropdown has it chosen, in runs and exports.

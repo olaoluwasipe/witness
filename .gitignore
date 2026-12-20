@@ -13,3 +13,6 @@ test-results
 .DS_Store
 *.log
 case-english-backup-*.json
+
+# Filled-in production settings (deploy/.env.production.example is the template)
+deploy/.env.production

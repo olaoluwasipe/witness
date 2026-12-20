@@ -1,0 +1,131 @@
+# Witness on one machine: Postgres, Redis, MinIO, migrations, web, and worker.
+#   cp deploy/.env.production.example deploy/.env.production   # then fill it in
+#   docker compose -f deploy/docker-compose.yml --env-file deploy/.env.production up -d --build
+# See docs/deploy.md. Put a TLS proxy (Caddy, nginx, a load balancer) in front of web and MinIO.
+
+x-app-env: &app-env
+  DATABASE_URL: postgresql://witness:${POSTGRES_PASSWORD}@postgres:5432/witness
+  REDIS_URL: redis://redis:6379
+  S3_ENDPOINT: http://minio:9000
+  S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT}
+  S3_REGION: us-east-1
+  S3_BUCKET: witness
+  S3_FORCE_PATH_STYLE: "true"
+  S3_ACCESS_KEY: witness
+  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+  WEB_URL: ${WEB_URL}
+  DATA_ENCRYPTION_KEY: ${DATA_ENCRYPTION_KEY}
+  CLERK_SECRET_KEY: ${CLERK_SECRET_KEY}
+  NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
+  TARGET_TZ: ${TARGET_TZ:-UTC}
+  MAIL_DRIVER: ${MAIL_DRIVER:-}
+  MAIL_FROM: ${MAIL_FROM:-}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  AI_BASE_URL: ${AI_BASE_URL:-}
+  AI_API_KEY: ${AI_API_KEY:-}
+  AI_MODEL: ${AI_MODEL:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: witness
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: witness
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U witness -d witness"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: witness
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data:/data
+    # Browsers load screenshots and videos from signed URLs, so MinIO needs a public address
+    # (S3_PUBLIC_ENDPOINT), normally through your proxy.
+    ports:
+      - "127.0.0.1:9000:9000"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - mc alias set local http://minio:9000 witness "$$MINIO_ROOT_PASSWORD" && mc mb -p local/witness && mc anonymous set none local/witness
+
+  migrate:
+    build: { context: .., target: migrate }
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ..
+      target: web
+      args:
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
+    restart: unless-stopped
+    environment: *app-env
+    ports:
+      - "127.0.0.1:3201:3201"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  worker:
+    build: { context: .., target: worker }
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      WITNESS_WORKER_CONCURRENCY: ${WITNESS_WORKER_CONCURRENCY:-1}
+    # Chromium needs more shared memory than Docker's 64 MB default.
+    shm_size: 1gb
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:

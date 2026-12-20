@@ -1,6 +1,6 @@
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 import { NextResponse, type NextFetchEvent, type NextRequest } from "next/server";
-import { isAuthBypass } from "@/lib/auth-env";
+import { hasClerkKeys, isAuthBypass } from "@/lib/auth-env";
 
 const isPublic = createRouteMatcher([
   "/sign-in(.*)",
@@ -21,7 +21,13 @@ const TOKEN_METHOD_HEADER = "x-witness-method";
 const TOKEN_PATH_HEADER = "x-witness-path";
 
 export default function middleware(request: NextRequest, event: NextFetchEvent) {
-  if (isAuthBypass() || hasBearer(request)) {
+  // Health checks answer whatever the sign-in setup.
+  if (request.nextUrl.pathname === "/api/health") {
+    return NextResponse.next();
+  }
+  // Without Clerk keys there is no Clerk session to check: pages and API routes decide (open in
+  // local development, refused with a clear message on a production server; lib/auth.ts).
+  if (isAuthBypass() || !hasClerkKeys() || hasBearer(request)) {
     const forwarded = new Headers(request.headers);
     forwarded.set(TOKEN_METHOD_HEADER, request.method);
     forwarded.set(TOKEN_PATH_HEADER, request.nextUrl.pathname);

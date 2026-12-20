@@ -4,6 +4,8 @@ import { getObjectBytes, presignGet } from "@/lib/s3";
 
 export type RunGuide = {
   runId: string;
+  /** The case, for saving rewritten sentences; null if it was deleted. */
+  caseId: string | null;
   title: string;
   product: string | null;
   status: string;
@@ -12,6 +14,8 @@ export type RunGuide = {
   partial: boolean;
   /** The run has a video, so steps with clip times can be played and saved as GIFs. */
   hasVideo: boolean;
+  /** The video and screenshots were deleted under the product's keep-files setting. */
+  filesRemoved: boolean;
   steps: Array<GuideStep & { screenshotKey: string | null }>;
 };
 
@@ -26,8 +30,10 @@ export async function loadRunGuide(runId: string): Promise<RunGuide | null> {
       id: true,
       status: true,
       finishedAt: true,
+      filesRemovedAt: true,
       specSnapshot: true,
-      case: { select: { title: true, spec: true, target: { select: { name: true } } } },
+      caseId: true,
+      case: { select: { title: true, spec: true, guideText: true, target: { select: { name: true } } } },
       target: { select: { name: true } },
       steps: { orderBy: { index: "asc" }, select: { index: true, intent: true, ok: true, screenshotArtifactId: true, box: true, clipStartMs: true, clipEndMs: true } },
       artifacts: { where: { kind: { in: ["screenshot", "video"] } }, select: { id: true, s3Key: true, kind: true } },
@@ -50,15 +56,18 @@ export async function loadRunGuide(runId: string): Promise<RunGuide | null> {
       clipStartMs: step.clipStartMs,
       clipEndMs: step.clipEndMs,
     })),
+    run.case?.guideText,
   );
   return {
     runId: run.id,
+    caseId: run.case ? run.caseId : null,
     title: run.case?.title ?? "Run",
     product: run.case?.target?.name ?? run.target?.name ?? null,
     status: run.status,
     finishedAt: run.finishedAt,
     partial: run.status !== "passed",
     hasVideo: run.artifacts.some((artifact) => artifact.kind === "video"),
+    filesRemoved: Boolean(run.filesRemovedAt),
     steps: steps.map((step) => ({ ...step, screenshotKey: step.screenshot ? (keys.get(step.screenshot) ?? null) : null })),
   };
 }
@@ -100,7 +109,7 @@ export function guideHtmlDocument(guide: RunGuide, images: Map<number, string>, 
       const mark = step.highlight
         ? `<span class="mark" style="left:${step.highlight.left}%;top:${step.highlight.top}%;width:${step.highlight.width}%;height:${step.highlight.height}%"></span>`
         : "";
-      return `<li><p>${sentenceHtml(step.text)}</p>${
+      return `<li data-step="${step.number}"><p>${sentenceHtml(step.text)}</p>${
         image ? `<div class="shot"><img src="${image}" alt="Step ${step.number}" loading="lazy">${mark}</div>` : ""
       }</li>`;
     })

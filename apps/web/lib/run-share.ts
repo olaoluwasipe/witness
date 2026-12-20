@@ -99,6 +99,7 @@ export async function loadSharedRun(token: string, options: { countView?: boolea
       networkFailures: true,
       startedAt: true,
       finishedAt: true,
+      filesRemovedAt: true,
       case: { select: { title: true, target: { select: { name: true } } } },
       target: { select: { name: true } },
       steps: {
@@ -138,6 +139,7 @@ export async function loadSharedRun(token: string, options: { countView?: boolea
       startedAt: run.startedAt,
       finishedAt: run.finishedAt,
       videoUrl: video ? (urls.get(video.id) ?? null) : null,
+      filesRemoved: Boolean(run.filesRemovedAt),
       steps: run.steps.map((step) => ({
         id: step.id,
         index: step.index,

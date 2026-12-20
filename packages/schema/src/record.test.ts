@@ -37,6 +37,11 @@ describe("recording", () => {
     const second = setStep(el({ tag: "input", inputType: "email" }), "Email", "ab");
     expect(shouldReplaceLast(first, second)).toBe(true);
     expect(shouldReplaceLast(password, second)).toBe(false);
+    // Typing to filter a dropdown, then picking: the pick replaces the filter text.
+    const filter = { intent: "set" as const, target: "Company", value: "Farm" };
+    expect(shouldReplaceLast(filter, { intent: "choose", target: "Company", value: "Farmkart Foods" })).toBe(true);
+    expect(shouldReplaceLast(filter, { intent: "choose", target: "Owner", value: "Ada" })).toBe(false);
+    expect(shouldReplaceLast({ intent: "click", target: "Company" }, { intent: "choose", target: "Company", value: "X" })).toBe(false);
     const steps = applyRecordEvents([], [
       { kind: "step", step: first },
       { kind: "replace", step: second },

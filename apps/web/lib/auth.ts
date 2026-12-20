@@ -2,7 +2,7 @@ import { recordSessionKey } from "@witnessai/schema";
 import { getRedis } from "@/lib/redis";
 import { cookies, headers } from "next/headers";
 import { prisma } from "@witnessai/db";
-import { clerkEnabled, isAuthBypass } from "@/lib/auth-env";
+import { clerkEnabled, isAuthBypass, isOpenAccess, signInMissing } from "@/lib/auth-env";
 import { hashApiToken } from "@/lib/api-token";
 import { ensureHelloFixture } from "@/lib/bootstrap";
 
@@ -285,7 +285,10 @@ const PROFILE_REFRESH_MS = 24 * 60 * 60 * 1000;
  * Clerk, so it runs only for a first sign-in or when the stored profile is a day old.
  */
 async function upsertCurrentUser() {
-  if (isAuthBypass() || !clerkEnabled()) {
+  if (signInMissing()) {
+    throw new AccessError(401, "Sign-in isn't set up on this server: add the Clerk keys (see docs/deploy.md).");
+  }
+  if (isOpenAccess()) {
     const existing = await prisma.user.findUnique({ where: { clerkUserId: "dev-bypass" } });
     return (
       existing ??

@@ -1,4 +1,4 @@
-import type { ElementHandle, Locator, Page } from "playwright";
+import type { ElementHandle, Frame, Locator, Page } from "playwright";
 import {
   rankLocatorSuggestions,
   targetKindDef,
@@ -127,6 +127,22 @@ export async function resolveLocator(
     return finish({ locator: found.locator, selector: found.name, candidates }, kind);
   }
 
+  // Not on the page itself: look inside its iframes (embedded forms, editors, payment fields).
+  const pickInFrames = async () => {
+    for (const frame of page.frames()) {
+      if (frame === page.mainFrame() || frame.isDetached()) continue;
+      const inFrame = await pickVisible(page, buildAttempts(frame, label, preference, mode, kind));
+      if (inFrame) {
+        return finish({ locator: inFrame.locator, selector: `${inFrame.name} in a frame`, candidates }, kind);
+      }
+    }
+    return null;
+  };
+  const framed = await pickInFrames();
+  if (framed) {
+    return framed;
+  }
+
   const [first, ...rest] = attempts;
   if (!first) {
     throw new Error(`Could not find "${label}"`);
@@ -137,8 +153,20 @@ export async function resolveLocator(
     first.locator,
   );
 
+  const timeoutMs = options.timeoutMs ?? 8_000;
+  const deadline = Date.now() + timeoutMs;
+  if (page.frames().length > 1) {
+    // Wait for it on the page or in a frame, whichever shows it first.
+    while (Date.now() < deadline) {
+      if (await combined.first().isVisible().catch(() => false)) break;
+      const appearedInFrame = await pickInFrames();
+      if (appearedInFrame) return appearedInFrame;
+      await page.waitForTimeout(250);
+    }
+  }
+
   try {
-    await combined.first().waitFor({ state: "visible", timeout: options.timeoutMs ?? 8_000 });
+    await combined.first().waitFor({ state: "visible", timeout: Math.max(1, deadline - Date.now()) });
   } catch {
     const suggestions = rankLocatorSuggestions(label, await visibleTargetCandidates(page), {
       wanted: mode === "fill" || ["textbox", "select"].includes(kind) ? "fill" : mode === "click" ? "click" : "any",
@@ -264,7 +292,7 @@ function lookupKind(kind: TargetKind, mode: LocateMode): TargetKind {
 }
 
 function buildAttempts(
-  page: Page,
+  page: Page | Frame,
   target: string,
   preference: string[],
   mode: LocateMode,
@@ -333,7 +361,7 @@ function buildAttempts(
   return attempts;
 }
 
-function ariaAttempts(page: Page, target: string, kind: TargetKind, mode: LocateMode): Attempt[] {
+function ariaAttempts(page: Page | Frame, target: string, kind: TargetKind, mode: LocateMode): Attempt[] {
   const def = targetKindDef(kind);
   if (kind === "any" || def.relative) {
     return mixedAriaAttempts(page, target, mode);
@@ -386,7 +414,7 @@ const FILLABLE =
  * A label match. A label also matches aria-label, so "Contact" can find a sidebar link labelled
  * "Contacts"; when filling, only fields count.
  */
-function labelAttempt(page: Page, target: string, mode: LocateMode): Attempt {
+function labelAttempt(page: Page | Frame, target: string, mode: LocateMode): Attempt {
   return {
     name: `getByLabel(${target})`,
     ...loose((exact) => {
@@ -401,7 +429,7 @@ function loose(make: (exact: boolean) => Locator): { locator: Locator; exact: Lo
   return { locator: make(false), exact: make(true) };
 }
 
-function mixedAriaAttempts(page: Page, target: string, mode: LocateMode): Attempt[] {
+function mixedAriaAttempts(page: Page | Frame, target: string, mode: LocateMode): Attempt[] {
   const attempts: Attempt[] = [
     labelAttempt(page, target, mode),
     ...idAttempts(page, target),
@@ -441,7 +469,7 @@ function mixedAriaAttempts(page: Page, target: string, mode: LocateMode): Attemp
   return attempts;
 }
 
-function idAttempts(page: Page, target: string): Attempt[] {
+function idAttempts(page: Page | Frame, target: string): Attempt[] {
   const id = escapeAttr(target);
   const attempts: Attempt[] = [
     {
@@ -462,7 +490,7 @@ function idAttempts(page: Page, target: string): Attempt[] {
   return attempts;
 }
 
-function narrow(page: Page, locator: Locator, kind: TargetKind): Locator {
+function narrow(page: Page | Frame, locator: Locator, kind: TargetKind): Locator {
   const css = targetKindDef(kind).css;
   if (!css) {
     return locator;

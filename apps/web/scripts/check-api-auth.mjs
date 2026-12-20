@@ -15,6 +15,7 @@ const root = fileURLToPath(new URL("../app/api", import.meta.url));
 
 /** Handlers that are public on purpose: "route/path METHOD" → why. */
 const PUBLIC = {
+  "health GET": "Health check for load balancers; says only whether the database answers.",
   "invites/[token] GET": "Invite preview shows the workspace name and email before the invitee signs in.",
   "share/[token]/thumbnail GET":
     "Run share link: the unguessable token is the access check (expiring, revocable; lib/run-share.ts).",

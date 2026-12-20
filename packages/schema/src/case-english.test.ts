@@ -51,6 +51,17 @@ describe("parseStructuredEnglish", () => {
     ]);
   });
 
+  it("reads hover steps, and writes them back the same way", () => {
+    expect(stepsOf("- hover over Products\n- hover Account as button\n- point to Help\n- click Pricing")).toEqual([
+      { intent: "hover", target: "Products" },
+      { intent: "hover", target: "Account", as: "button" },
+      { intent: "hover", target: "Help" },
+      { intent: "click", target: "Pricing" },
+    ]);
+    const prompt = parseStructuredEnglish("Case: Menu\nWhere: /\nWhat:\n  - hover Products\n  - click Pricing");
+    expect(parseStructuredEnglish(promptToSourceEnglish(prompt)).what.steps).toEqual(prompt.what.steps);
+  });
+
   it("splits `choose A x and B y` into one step per field", () => {
     expect(stepsOf("- choose Type Virtual and Agent Bob")).toEqual([
       { intent: "choose", target: "Type", value: "Virtual" },

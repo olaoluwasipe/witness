@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { isBranchStep, type CaseSpecStep } from "./case-spec";
 import { targetBoxSchema, type TargetBox } from "./trace";
 
@@ -23,7 +24,11 @@ export type GuideClip = { startMs: number; endMs: number };
 
 export type GuideStep = {
   number: number;
+  /** The case step this came from, for saving an edited sentence. */
+  stepId: string;
   text: string;
+  /** The sentence is one a person wrote, not the generated one. */
+  edited: boolean;
   screenshot: string | null;
   runStepIndex: number;
   /** The highlight, as percentages of the screenshot, or null. */
@@ -95,6 +100,8 @@ export function guideSentence(step: CaseSpecStep): string | null {
     case "choose":
       if (!target || !value) return null;
       return `Choose ${bold(value)} in ${bold(target)}.`;
+    case "hover":
+      return target ? `Point to ${bold(target)}.` : null;
     case "submit":
       return target ? `Click ${bold(target)} to submit.` : "Submit the form.";
     case "assert":
@@ -122,7 +129,14 @@ function stepsById(steps: CaseSpecStep[], into = new Map<string, CaseSpecStep>()
  * The guide for a run: the steps it carried out, in order, up to the first that failed. A step
  * that ran twice (a retry inside the run) appears once.
  */
-export function guideFromRun(spec: { steps: CaseSpecStep[] }, runSteps: GuideRunStep[]): GuideStep[] {
+export function guideFromRun(
+  spec: { steps: CaseSpecStep[] },
+  runSteps: GuideRunStep[],
+  /** Case.guideText: sentences people rewrote, by step id. */
+  edits: unknown = null,
+): GuideStep[] {
+  const rewritten = guideTextSchema.safeParse(edits ?? {});
+  const overrides = rewritten.success ? rewritten.data : {};
   const byId = stepsById(spec.steps);
   const seen = new Set<string>();
   const guide: GuideStep[] = [];
@@ -135,11 +149,14 @@ export function guideFromRun(spec: { steps: CaseSpecStep[] }, runSteps: GuideRun
       continue;
     }
     seen.add(step.id);
-    const text = guideSentence(step);
-    if (text) {
+    const generated = guideSentence(step);
+    if (generated) {
+      const own = overrides[step.id];
       guide.push({
         number: guide.length + 1,
-        text,
+        stepId: step.id,
+        text: own ?? generated,
+        edited: own !== undefined,
         screenshot: runStep.screenshot,
         runStepIndex: runStep.index,
         // Opening a page has nothing to point at.
@@ -150,6 +167,17 @@ export function guideFromRun(spec: { steps: CaseSpecStep[] }, runSteps: GuideRun
   }
   return guide;
 }
+
+/** A guide sentence someone wrote: plain text with **bold**, one line. */
+export const guideSentenceSchema = z
+  .string()
+  .trim()
+  .min(1, "Write a sentence, or reset to the original")
+  .max(500, "Keep it under 500 characters")
+  .transform((value) => value.replace(/\s*\n\s*/g, " "));
+
+/** Case.guideText: rewritten sentences by case step id. */
+export const guideTextSchema = z.record(z.string().min(1).max(200), z.string());
 
 /** Markdown for pasting into docs or tickets (screenshots are left out: they need hosting). */
 export function guideMarkdown(input: { title: string; product: string | null; steps: GuideStep[] }) {

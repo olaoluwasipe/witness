@@ -107,10 +107,21 @@ export function LiveBrowser({
 export function VideoPane({
   videoUrl,
   running,
+  filesRemoved = false,
 }: {
   videoUrl: string | null;
   running: boolean;
+  /** The video was deleted under the product's keep-files setting. */
+  filesRemoved?: boolean;
 }) {
+  if (!videoUrl && filesRemoved) {
+    return (
+      <EmptyState
+        title="Video removed"
+        body="This run is older than the product keeps videos and screenshots (Settings → Keep run videos). Its result and steps are still here."
+      />
+    );
+  }
   if (videoUrl) {
     return (
       <video

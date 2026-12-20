@@ -79,3 +79,12 @@ export function runHistory(runs: Array<AttemptLike & { status: string; createdAt
     rate: points.length > 0 ? Math.round((passed / points.length) * 100) : null,
   };
 }
+
+/** Choices for how long a product keeps finished runs' videos and screenshots, in days. */
+export const RUN_FILE_DAYS = [7, 30, 90, 365] as const;
+
+/** A case's newest runs keep their files whatever the product's setting, so every case has some. */
+export const KEEP_NEWEST_RUN_FILES = 5;
+
+/** The artifact kinds file cleanup deletes; the trace JSON is small and stays. */
+export const CLEANABLE_ARTIFACT_KINDS = ["video", "screenshot", "playwright_trace"] as const;
