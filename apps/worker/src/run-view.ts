@@ -58,3 +58,11 @@ export async function pause(ms: number) {
     setTimeout(resolve, ms);
   });
 }
+
+/**
+ * Answers browser confirm boxes ("Move to the recycle bin?") OK, as the person clicking would.
+ * Playwright cancels them otherwise, so a Delete click would quietly do nothing.
+ */
+export function answerDialogs(page: Page) {
+  page.on("dialog", (dialog) => void dialog.accept().catch(() => undefined));
+}

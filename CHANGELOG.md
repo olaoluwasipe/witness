@@ -86,6 +86,8 @@ All notable changes to WitnessAI are documented here.
 
 ### Fixed
 
+- **Confirm boxes** — a click that opens a browser confirm box ("Move 1 selected deals to the recycle bin?") now answers it OK, as the person clicking would; Playwright cancelled it, so Delete quietly did nothing. Applies to runs, the recorder, and Playwright exports.
+- **Count checks on text starting with a dot** — `count 0 .000000Z` is text again, not an invalid CSS selector (a class or id can't start with a digit), in runs and exports.
 - **Recorder steps shown twice** — when the server was slow to answer, the recorder could list the same step two or three times; each event is now applied once.
 - **Playwright exports pick elements like Witness** — a `pick()` helper takes visible matches, whole names first, then the one nearest the last element used (main content on a fresh page); clicks wait for the page they open; fields skip links with the same label; text checks accept any visible copy. Five cases that failed in the old export pass.
 - **Matching after a click opens a new page** — Witness forgot the element it last used when the page changed, instead of failing to score matches and taking the first (an overlay's "Edit" button over the page's own).

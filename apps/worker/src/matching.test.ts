@@ -11,6 +11,7 @@ import { executeExpect } from "./run-checks.js";
 import type { TargetConfig } from "./run-config.js";
 import { executeStep } from "./run-steps.js";
 import { HIGHLIGHTED_OPTION } from "./page-scripts.js";
+import { answerDialogs } from "./run-view.js";
 
 const PREF = ["data-testid", "data-test", "data-help", "aria", "text"];
 
@@ -70,6 +71,12 @@ const MENU = `<!doctype html><style>
 
 // A sign-up form inside an iframe, as embedded forms and payment fields come; the second frame
 // loads a moment after the page.
+// A list whose Delete asks "Delete Witness delete me?" in a browser confirm box, and a date
+// shown readably, for checks whose text starts with a dot.
+const CONFIRM = `<!doctype html><body><main><ul id="deals"><li>Witness delete me</li><li>Witness test deal</li></ul>
+<p>Expected close Dec 27, 2026</p>
+<button onclick="if (confirm('Delete Witness delete me?')) document.querySelector('#deals li').remove()">Delete selected</button>
+</main></body>`;
 const FRAMED_FORM = `<!doctype html><body><main><label>Email <input id="em"></label>
 <button onclick="parent.document.getElementById('out').textContent='joined ' + document.getElementById('em').value">Join</button></main></body>`;
 const FRAMED = `<!doctype html><body><h1>Newsletter</h1><iframe src="/framed-form" style="border:4px solid #ccc;width:400px;height:120px"></iframe>
@@ -103,7 +110,7 @@ async function freshPage(path = "/list"): Promise<Page> {
 before(async () => {
   server = createServer((req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
-    res.end(req.url === "/framed" ? FRAMED : req.url === "/framed-form" ? FRAMED_FORM : req.url === "/menu" ? MENU : req.url === "/combo" ? COMBO : req.url?.startsWith("/contact") && !req.url.startsWith("/contacts") ? CONTACT : LIST);
+    res.end(req.url === "/confirm" ? CONFIRM : req.url === "/framed" ? FRAMED : req.url === "/framed-form" ? FRAMED_FORM : req.url === "/menu" ? MENU : req.url === "/combo" ? COMBO : req.url?.startsWith("/contact") && !req.url.startsWith("/contacts") ? CONTACT : LIST);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -227,6 +234,24 @@ describe("iframes", () => {
     assert.equal(await page.textContent("#out"), "joined ada@example.com");
     const late = await resolveLocator(page, "Accept cookies", PREF, "click");
     assert.match(late.selector, /in a frame$/);
+    await page.close();
+  });
+});
+
+describe("confirm boxes and dotted text", () => {
+  it("answers a confirm box OK, so Delete really deletes", async () => {
+    const page = await freshPage("/confirm");
+    answerDialogs(page);
+    await executeStep(page, step({ intent: "click", target: "Delete selected" }), target(), "/tmp");
+    await executeExpect(page, { kind: "element_count", target: "Witness delete me", count: 0 }, target(), []);
+    await executeExpect(page, { kind: "visible_text", texts: ["Witness test deal"] }, target(), []);
+    await page.close();
+  });
+
+  it("counts text that starts with a dot as text, not a CSS selector", async () => {
+    const page = await freshPage("/confirm");
+    await executeExpect(page, { kind: "element_count", target: ".000000Z", count: 0 }, target(), []);
+    await executeExpect(page, { kind: "element_count", target: "T00:00:00", count: 0 }, target(), []);
     await page.close();
   });
 });

@@ -46,6 +46,7 @@ import { join } from "node:path";
 import { downloadToFile, isMissingObject, listProductFiles, productFileKey } from "./s3.js";
 import { resolveTargetUrl } from "./urls.js";
 import { HIGHLIGHTED_OPTION } from "./page-scripts.js";
+import { answerDialogs } from "./run-view.js";
 
 const EVENTS_TTL_S = 60 * 60;
 /** How long naming an element may wait for its locator; recording should feel immediate. */
@@ -572,6 +573,7 @@ async function runRecording(sessionId: string) {
     });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
+    answerDialogs(page);
     stopScreencast = await startScreencast(page, recordScreencastId(sessionId));
     const preference = Array.isArray(target.selectorPreference)
       ? (target.selectorPreference as string[])

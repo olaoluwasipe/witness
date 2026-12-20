@@ -293,6 +293,14 @@ for (const def of TARGET_KIND_DEFS) {
   }
 }
 
+/**
+ * Whether a check's target is a CSS selector rather than text: `#id`, `.class`, `[attr]`, `*`, or a
+ * Playwright `>>` chain. `.000000Z` is text, since a class or id can't start with a digit.
+ */
+export function looksLikeCssSelector(target: string): boolean {
+  return /^(?:[#.]-?[A-Za-z_\\]|\[[A-Za-z_]|\*)/.test(target) || target.includes(">>");
+}
+
 export function targetKindDef(kind: TargetKind): TargetKindDef {
   const def = BY_ID.get(kind);
   if (!def) {

@@ -1,5 +1,5 @@
 import { activeGuard, isBranchStep, type CaseSpec, type CaseSpecActionStep, type CaseSpecStep, type StepGuard } from "./case-spec";
-import { targetKindDef, type TargetKind } from "./target-kind";
+import { looksLikeCssSelector, targetKindDef, type TargetKind } from "./target-kind";
 import { resolveRunViewport, type ViewportItem } from "./viewport";
 import { personaSlug, resolveLoginPersona, shouldUseSavedLogin, type LoginCatalog, type LoginRecipe } from "./login-recipe";
 
@@ -98,7 +98,7 @@ function locator(name: string, kind: TargetKind | undefined, ctx: Ctx, exact: "e
 
 /** Count the way Witness does: visible elements only; a CSS selector as is, else the kind's elements containing the text. */
 function countLocator(target: string, kind: TargetKind | undefined, ctx: Ctx): string {
-  if (/^[#.\[*]/.test(target) || target.includes(">>")) {
+  if (looksLikeCssSelector(target)) {
     return `page.locator(${str(target)}).filter({ visible: true })`;
   }
   const css = kind && kind !== "any" ? targetKindDef(kind).css : undefined;
@@ -666,6 +666,10 @@ export function playwrightSpec(input: PlaywrightExportInput): string {
     productUse.startsWith("{ ")
       ? `test.use({ baseURL: BASE_URL, ${productUse.slice(2)});`
       : `test.use({ ...${productUse}, baseURL: BASE_URL });`,
+    [
+      "// Confirm boxes (\"Delete this?\") are answered OK, as Witness does; Playwright would cancel them.",
+      `test.beforeEach(({ page }) => { page.on("dialog", (dialog) => void dialog.accept()); });`,
+    ].join("\n"),
     ...declarations,
     ...blocks,
     ...helpers,

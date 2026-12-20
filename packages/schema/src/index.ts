@@ -13,6 +13,7 @@ export {
   parseTargetKind,
   splitTargetKind,
   targetKindDef,
+  looksLikeCssSelector,
   TARGET_KINDS,
   TARGET_KIND_DEFS,
   TARGET_KIND_GROUPS,

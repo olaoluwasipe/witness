@@ -19,7 +19,7 @@ import { ORPHANED_RUN_NOTE } from "./reaper.js";
 import { runPace } from "./pace.js";
 import { leaseBrowser, type BrowserLease } from "./browser-pool.js";
 import { executeStep } from "./run-steps.js";
-import { pause, shownTargets, takeShownTarget } from "./run-view.js";
+import { answerDialogs, pause, shownTargets, takeShownTarget } from "./run-view.js";
 import { assertCheck, executeExpect } from "./run-checks.js";
 import { playwrightContextFromItem, readStringArray, type ConsoleError, type NetworkFailure, type TargetConfig } from "./run-config.js";
 
@@ -176,6 +176,7 @@ export async function runSpec(runId: string): Promise<RunOutcome> {
     videoStartedAt = Date.now();
     page = await context.newPage();
     page.setDefaultTimeout(12_000);
+    answerDialogs(page);
     if (target.showCursor) {
       await installPointer(page);
     }

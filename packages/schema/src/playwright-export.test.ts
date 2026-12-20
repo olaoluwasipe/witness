@@ -143,3 +143,28 @@ describe("playwright export", () => {
     expect(playwrightFileName("***")).toBe("witness.spec.ts");
   });
 });
+
+describe("selectors and confirm boxes", () => {
+  it("counts text that starts with a dot as text, not a selector", async () => {
+    const { looksLikeCssSelector } = await import("./target-kind");
+    expect(looksLikeCssSelector(".000000Z")).toBe(false);
+    expect(looksLikeCssSelector("T00:00:00")).toBe(false);
+    expect(looksLikeCssSelector(".toast")).toBe(true);
+    expect(looksLikeCssSelector("#main")).toBe(true);
+    expect(looksLikeCssSelector("[data-x]")).toBe(true);
+    expect(looksLikeCssSelector("a >> b")).toBe(true);
+  });
+
+  it("answers confirm boxes OK and counts dotted text as text", () => {
+    const dated = caseSpecSchema.parse({
+      version: "1",
+      title: "Dates",
+      setup: { persona: "anonymous visitor", fixtures: [] },
+      steps: [{ id: "s1", intent: "navigate", route: "/" }],
+      expects: [{ kind: "element_count", target: ".000000Z", count: 0 }],
+    });
+    const out = playwrightSpec({ product: "Acme", baseUrl: "https://acme.test", cases: [{ title: "Dates", spec: dated }] });
+    expect(out).toContain('page.on("dialog", (dialog) => void dialog.accept())');
+    expect(out).not.toContain('page.locator(".000000Z")');
+  });
+});

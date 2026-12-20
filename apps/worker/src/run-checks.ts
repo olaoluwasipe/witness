@@ -1,6 +1,6 @@
 // The Expect checks a case makes after its steps (text shown, URL, response status, counts).
 import { type Page } from "playwright";
-import { collapseSpace, targetKindDef, type CaseSpec, type TargetKind, type TraceActionType } from "@witnessai/schema";
+import { collapseSpace, looksLikeCssSelector, targetKindDef, type CaseSpec, type TargetKind, type TraceActionType } from "@witnessai/schema";
 import { resolveLocator } from "./locators.js";
 import type { ConsoleError, NetworkFailure, TargetConfig } from "./run-config.js";
 import { showInView } from "./run-view.js";
@@ -123,7 +123,7 @@ async function countElements(
   kind: TargetKind | undefined,
   config: TargetConfig,
 ) {
-  if (/^[#.\[*]/.test(target) || target.includes(">>")) {
+  if (looksLikeCssSelector(target)) {
     return page.locator(target).filter({ visible: true }).count();
   }
   if (kind && kind !== "any") {

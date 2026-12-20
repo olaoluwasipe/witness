@@ -8,6 +8,7 @@ export {
   parseTargetKind,
   splitTargetKind,
   targetKindDef,
+  looksLikeCssSelector,
   targetKindSchema,
   type TargetKind,
   type TargetKindDef,
